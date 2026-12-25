@@ -1,5 +1,5 @@
 import { db, uid, requestPersistence } from './db.js';
-import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
+import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
 import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtNum, todayISO, fmtDate, weekStart } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
@@ -177,7 +177,13 @@ function setSummary(sets, unit) {
   return parts.join(', ');
 }
 
+function holdSummary(sets) {
+  const holds = sets.map((x) => x.holdSeconds);
+  return holds.every((h) => h === holds[0]) ? `${holds.length} × ${holds[0] ?? '?'}s hold` : holds.map((h) => `${h ?? '?'}s`).join(', ');
+}
+
 function exerciseSummary(ex, unit) {
+  if (ex.type === 'stretch') return `Stretch · ${holdSummary(ex.sets)}`;
   if (ex.type === 'strength') return `${ex.sets.length} set${ex.sets.length === 1 ? '' : 's'} · ${setSummary(ex.sets, unit)}`;
   if (ex.cardioType === 'hiit') return `HIIT · ${ex.rounds} × ${fmtSeconds(ex.workSeconds)} on / ${fmtSeconds(ex.restSeconds)} off`;
   return `Endurance · ${fmtNum(ex.durationMinutes)} min · Zone ${ex.hrZone}`;
@@ -185,6 +191,7 @@ function exerciseSummary(ex, unit) {
 
 function typeBadge(ex) {
   if (ex.type === 'strength') return '<span class="badge strength">Strength</span>';
+  if (ex.type === 'stretch') return '<span class="badge stretch">Stretch</span>';
   if (ex.cardioType === 'hiit') return '<span class="badge hiit">HIIT</span>';
   return '<span class="badge endurance">Endurance</span>';
 }
@@ -313,12 +320,14 @@ function viewDay(rid, did) {
       <label>Notes<textarea data-bind="day:notes" rows="2">${esc(d.notes)}</textarea></label>
     </div>
     <div class="section-head"><h2>Exercises</h2><button class="btn small" data-act="ex-add" data-r="${r.id}" data-d="${d.id}">+ Exercise</button></div>
-    ${d.exercises.length === 0 ? '<p class="muted">No exercises yet. Add strength, HIIT, or endurance work in any order.</p>' : ''}
+    ${d.exercises.length === 0 ? '<p class="muted">No exercises yet. Add strength, HIIT, endurance, or stretch work in any order.</p>' : ''}
     ${d.exercises.map((ex, i) => `
       <div class="card">
         <div class="card-title">${typeBadge(ex)} ${esc(ex.name)}</div>
         <div class="muted">${esc(equipmentName(ex.equipment))}</div>
-        ${ex.type === 'strength'
+        ${ex.type === 'stretch'
+          ? `<table class="sets mini-table"><tr><th>#</th><th>Hold</th></tr>${ex.sets.map((x, k) => `<tr><td>${k + 1}</td><td>${x.holdSeconds ?? '–'} s</td></tr>`).join('')}</table>`
+          : ex.type === 'strength'
           ? `<table class="sets mini-table"><tr><th>#</th><th>Weight</th><th>Reps</th><th>RPE</th></tr>${ex.sets.map((s, k) => `<tr><td>${k + 1}</td><td>${s.weight != null ? fmtNum(s.weight) + ' ' + r.unit : 'BW'}</td><td>${s.reps ?? '–'}</td><td>${s.rpe ?? '–'}</td></tr>`).join('')}</table>${ex.restSeconds ? `<div class="muted">Rest ${fmtSeconds(ex.restSeconds)}</div>` : ''}`
           : ex.cardioType === 'hiit'
             ? `<div>${ex.rounds} rounds · ${fmtSeconds(ex.workSeconds)} high / ${fmtSeconds(ex.restSeconds)} rest</div>`
@@ -339,12 +348,13 @@ function viewDay(rid, did) {
 // ------------------------------------------------- exercise editor sheet
 
 function newExercise(kind) {
+  if (kind === 'stretch') return { id: uid(), type: 'stretch', name: '', equipment: 'bodyweight', notes: '', sets: [{ holdSeconds: 30 }, { holdSeconds: 30 }] };
   if (kind === 'hiit') return { id: uid(), type: 'cardio', cardioType: 'hiit', name: '', equipment: 'stationary_bike', notes: '', workSeconds: 30, restSeconds: 60, rounds: 8 };
   if (kind === 'endurance') return { id: uid(), type: 'cardio', cardioType: 'endurance', name: '', equipment: 'treadmill', notes: '', hrZone: 2, durationMinutes: 30 };
   return { id: uid(), type: 'strength', name: '', equipment: 'barbell', notes: '', restSeconds: 120, sets: [{ weight: null, reps: 8, rpe: 8 }, { weight: null, reps: 8, rpe: 8 }, { weight: null, reps: 8, rpe: 8 }] };
 }
 function kindOf(ex) {
-  return ex.type === 'strength' ? 'strength' : ex.cardioType;
+  return ex.type === 'cardio' ? ex.cardioType : ex.type;
 }
 
 function openSheet(draft, unit, onSave, title) {
@@ -365,9 +375,9 @@ function renderSheet() {
   const { unit, title } = S.sheet;
   scopes.draft = { obj: ex, rerender: renderSheet };
   const kind = kindOf(ex);
-  const equip = ex.type === 'strength' ? STRENGTH_EQUIPMENT : CARDIO_EQUIPMENT;
+  const equip = ex.type === 'strength' ? STRENGTH_EQUIPMENT : ex.type === 'stretch' ? STRETCH_EQUIPMENT : CARDIO_EQUIPMENT;
   const known = equip.some((e) => e.id === ex.equipment);
-  const suggestions = ex.type === 'strength' ? (STRENGTH_EQUIPMENT.find((e) => e.id === ex.equipment)?.exercises || []) : [];
+  const suggestions = ex.type === 'cardio' ? [] : equip.find((e) => e.id === ex.equipment)?.exercises || [];
   let body = '';
   if (kind === 'strength') {
     body = `
@@ -386,6 +396,20 @@ function renderSheet() {
       <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>
       <p class="hint">Leave weight blank for bodyweight / decide on the day. RPE 1–10.</p>
       <label>Rest between sets (seconds)<input data-bind="draft:restSeconds" data-num inputmode="numeric" value="${ex.restSeconds ?? ''}"></label>`;
+  } else if (kind === 'stretch') {
+    body = `
+      <div class="sub">Sets — how long to hold the stretch each set</div>
+      <table class="sets edit">
+        <tr><th>#</th><th>Hold (seconds)</th><th></th></tr>
+        ${ex.sets.map((x, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><input data-bind="draft:sets.${i}.holdSeconds" data-num inputmode="numeric" value="${x.holdSeconds ?? ''}"></td>
+            <td><button class="icon" data-act="draft-set-del" data-i="${i}" aria-label="Remove set">✕</button></td>
+          </tr>`).join('')}
+      </table>
+      <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>
+      <p class="hint">Tip: for one-sided stretches, add a set per side and say so in the notes.</p>`;
   } else if (kind === 'hiit') {
     body = `
       <div class="grid3">
@@ -412,7 +436,7 @@ function renderSheet() {
         <button class="btn small" data-act="sheet-save">Save</button>
       </div>
       <div class="seg">
-        ${['strength', 'hiit', 'endurance'].map((k) => `<button data-act="draft-kind" data-k="${k}" class="${k === kind ? 'on' : ''}">${k === 'strength' ? 'Strength' : k === 'hiit' ? 'Cardio · HIIT' : 'Cardio · Endurance'}</button>`).join('')}
+        ${[['strength', 'Strength'], ['hiit', 'HIIT'], ['endurance', 'Endurance'], ['stretch', 'Stretch']].map(([k, label]) => `<button data-act="draft-kind" data-k="${k}" class="${k === kind ? 'on' : ''}">${label}</button>`).join('')}
       </div>
       <label>Equipment
         <select data-bind="draft:equipment" data-rerender>
@@ -421,7 +445,7 @@ function renderSheet() {
         </select>
       </label>
       <label>Exercise name
-        <input data-bind="draft:name" value="${esc(ex.name)}" list="ex-suggest" placeholder="${ex.type === 'strength' ? 'e.g. Bench Press' : 'e.g. Bike Sprints'}" autocomplete="off">
+        <input data-bind="draft:name" value="${esc(ex.name)}" list="ex-suggest" placeholder="${ex.type === 'strength' ? 'e.g. Bench Press' : ex.type === 'stretch' ? 'e.g. Hamstring Stretch' : 'e.g. Bike Sprints'}" autocomplete="off">
         <datalist id="ex-suggest">${suggestions.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       </label>
       ${suggestions.length ? `<div class="chips">${suggestions.map((n) => `<button class="chip ${n === ex.name ? 'on' : ''}" data-act="draft-name" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
@@ -432,7 +456,8 @@ function renderSheet() {
 
 function validateDraft(ex) {
   if (!ex.name || !ex.name.trim()) return 'Give the exercise a name.';
-  if (ex.type === 'strength' && ex.sets.length === 0) return 'Add at least one set.';
+  if ((ex.type === 'strength' || ex.type === 'stretch') && ex.sets.length === 0) return 'Add at least one set.';
+  if (ex.type === 'stretch' && ex.sets.some((x) => !(x.holdSeconds > 0))) return 'Give every set a hold time.';
   if (ex.cardioType === 'hiit' && (!(ex.workSeconds > 0) || !(ex.rounds >= 1) || ex.restSeconds == null)) return 'Fill in high time, rest time, and rounds.';
   if (ex.cardioType === 'endurance' && !(ex.durationMinutes > 0)) return 'Fill in a duration.';
   return null;
@@ -478,6 +503,18 @@ function entryFromExercise(ex, excludeId) {
       }),
     };
   }
+  if (ex.type === 'stretch') {
+    // Hold time: the routine's plan, falling back to what you held last time.
+    const last = lastPerformance(ex.name, 'stretch', excludeId);
+    const lastSets = last ? loggedSets(last.entry) : [];
+    return {
+      ...base,
+      sets: ex.sets.map((t, i) => {
+        const prev = lastSets[i] || lastSets[lastSets.length - 1] || null;
+        return { holdSeconds: null, done: false, target: { holdSeconds: t.holdSeconds ?? null }, suggest: { holdSeconds: t.holdSeconds ?? prev?.holdSeconds ?? null } };
+      }),
+    };
+  }
   if (ex.cardioType === 'hiit') {
     return { ...base, cardioType: 'hiit', target: { workSeconds: ex.workSeconds, restSeconds: ex.restSeconds, rounds: ex.rounds }, roundsCompleted: null, avgHR: null, done: false };
   }
@@ -517,7 +554,7 @@ async function startWorkout(routineId, dayId) {
 async function finishWorkout(navigate = true) {
   const s = active();
   if (!s) return;
-  for (const e of s.entries) if (e.type === 'strength') e.sets = e.sets.filter((x) => x.done);
+  for (const e of s.entries) if (hasSets(e)) e.sets = e.sets.filter((x) => x.done);
   s.entries = s.entries.filter(entryLogged);
   await setActive(null);
   if (!s.entries.length) {
@@ -539,7 +576,7 @@ async function finishWorkout(navigate = true) {
 
 function pendingCount(s) {
   let n = 0;
-  for (const e of s.entries) n += e.type === 'strength' ? e.sets.filter((x) => !x.done).length : e.done ? 0 : 1;
+  for (const e of s.entries) n += hasSets(e) ? e.sets.filter((x) => !x.done).length : e.done ? 0 : 1;
   return n;
 }
 
@@ -578,13 +615,21 @@ function viewWorkout(id) {
   `;
 }
 
+// Strength and stretch entries are lists of sets; cardio is a single entry.
+// Per type: the fields a set has, and the one it can't be logged without.
+const SET_FIELDS = { strength: ['weight', 'reps', 'rpe'], stretch: ['holdSeconds'] };
+const SET_REQUIRED = { strength: 'reps', stretch: 'holdSeconds' };
+function hasSets(e) {
+  return e.type === 'strength' || e.type === 'stretch';
+}
+
 // Only sets ticked ✓ count as performed (history, last time, progress).
 function loggedSets(e) {
-  return e.sets.filter((x) => x.done && x.reps != null);
+  return e.sets.filter((x) => x.done && x[SET_REQUIRED[e.type]] != null);
 }
 
 function entryLogged(e) {
-  return e.type === 'strength' ? loggedSets(e).length > 0 : !!e.done;
+  return hasSets(e) ? loggedSets(e).length > 0 : !!e.done;
 }
 
 const BODYWEIGHT_EQUIPMENT = ['bodyweight', 'pullup_bar', 'dip_station'];
@@ -593,7 +638,7 @@ function suggestOf(x) {
 }
 
 function entryDone(e) {
-  return e.type === 'strength' ? e.sets.length > 0 && e.sets.every((x) => x.done) : !!e.done;
+  return hasSets(e) ? e.sets.length > 0 && e.sets.every((x) => x.done) : !!e.done;
 }
 
 function entryCard(s, e, i, u) {
@@ -603,7 +648,8 @@ function entryCard(s, e, i, u) {
   if (last) {
     const le = last.entry;
     let txt;
-    if (e.type === 'strength') txt = loggedSets(le).map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ');
+    if (e.type === 'stretch') txt = loggedSets(le).map((x) => `${x.holdSeconds}s`).join(', ');
+    else if (e.type === 'strength') txt = loggedSets(le).map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ');
     else if (le.cardioType === 'hiit') txt = `${le.roundsCompleted ?? '?'} rounds`;
     else txt = `${le.durationMinutes ?? '?'} min${le.avgHR ? ', ' + le.avgHR + ' bpm' : ''}${le.distance ? ', ' + le.distance : ''}`;
     if (txt) lastLine = `<div class="last">Last (${fmtDate(last.session.date, { month: 'short', day: 'numeric' })}): ${esc(txt)}</div>`;
@@ -644,6 +690,30 @@ function entryCard(s, e, i, u) {
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
           ${e.restSeconds ? `<button class="btn small ghost" data-act="rest" data-i="${i}">Rest ${fmtSeconds(e.restSeconds)}</button>` : ''}
+        </div>
+      </div>`;
+  }
+  if (e.type === 'stretch') {
+    return `
+      <div class="card entry ${entryDone(e) ? 'done' : ''}">
+        ${head}
+        <table class="sets edit log stretch">
+          <tr><th>#</th><th>Hold (sec)</th><th></th><th>✓</th></tr>
+          ${e.sets.map((x, k) => {
+            const sg = suggestOf(x);
+            return `
+            <tr class="${x.done ? 'done' : ''}">
+              <td>${k + 1}</td>
+              <td><input data-bind="${p}.sets.${k}.holdSeconds" data-num inputmode="numeric" value="${x.holdSeconds ?? ''}" placeholder="${sg.holdSeconds ?? '–'}"></td>
+              <td><button class="btn small ghost" data-act="hold-go" data-i="${i}" data-k="${k}">▶ Hold</button></td>
+              <td><input type="checkbox" class="check" data-act-change="set-done" data-i="${i}" data-k="${k}" data-bind="${p}.sets.${k}.done" ${x.done ? 'checked' : ''}></td>
+            </tr>`;
+          }).join('')}
+        </table>
+        <p class="hint">▶ Hold runs a countdown and ticks the set when it ends. Or tick ✓ yourself; a blank hold time takes the suggestion.</p>
+        <div class="row">
+          <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
+          <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
         </div>
       </div>`;
   }
@@ -689,8 +759,11 @@ function sessionStats(s) {
   let volume = 0;
   let sets = 0;
   let cardioMin = 0;
+  let stretchSec = 0;
   for (const e of s.entries) {
-    if (e.type === 'strength') {
+    if (e.type === 'stretch') {
+      for (const x of loggedSets(e)) stretchSec += x.holdSeconds;
+    } else if (e.type === 'strength') {
       for (const x of loggedSets(e)) { sets++; volume += (x.weight || 0) * x.reps; }
     } else if (e.cardioType === 'hiit') {
       const r = e.roundsCompleted ?? (e.done ? e.target.rounds : 0);
@@ -700,7 +773,7 @@ function sessionStats(s) {
     }
   }
   const mins = s.finishedAt && s.startedAt ? Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000) : null;
-  return { volume, sets, cardioMin: Math.round(cardioMin), mins };
+  return { volume, sets, cardioMin: Math.round(cardioMin), stretchMin: Math.round(stretchSec / 6) / 10, mins };
 }
 
 function sessionRow(s) {
@@ -709,6 +782,7 @@ function sessionRow(s) {
   if (st.sets) bits.push(`${st.sets} sets`);
   if (st.volume) bits.push(`${Math.round(st.volume).toLocaleString()} ${unitOf(s)}`);
   if (st.cardioMin) bits.push(`${st.cardioMin} min cardio`);
+  if (st.stretchMin) bits.push(`${fmtNum(st.stretchMin)} min stretching`);
   if (st.mins) bits.push(`${st.mins} min`);
   return `<a class="hist-row" href="#/session/${s.id}">
       <div><b>${esc(s.dayName)}</b> <span class="muted">· ${fmtDate(s.date)}</span></div>
@@ -784,9 +858,16 @@ function progressData(name) {
 }
 
 // One number per session to chart: est. 1RM (or max reps for bodyweight),
-// HIIT rounds completed, or endurance minutes.
+// HIIT rounds completed, endurance minutes, or total stretch hold time.
 function exerciseSeries(rows) {
   const first = rows[0].e;
+  if (first.type === 'stretch') {
+    const data = rows.map(({ s, e }) => {
+      const sets = loggedSets(e);
+      return { s, e, sets, total: sets.reduce((t, x) => t + x.holdSeconds, 0), longest: Math.max(0, ...sets.map((x) => x.holdSeconds)) };
+    });
+    return { kind: 'stretch', data, values: data.map((d) => d.total), metric: 'Total hold', unit: 's' };
+  }
   if (first.type === 'strength') {
     const data = rows.map(({ s, e }) => {
       const sets = loggedSets(e);
@@ -824,9 +905,10 @@ function historyExercises(list) {
     ['strength', 'Strength'],
     ['hiit', 'Cardio · HIIT'],
     ['endurance', 'Cardio · Endurance'],
+    ['stretch', 'Stretch'],
   ];
   return sections.map(([kind, title]) => {
-    const items = [...names.values()].filter((x) => (x.e.type === 'strength' ? 'strength' : x.e.cardioType) === kind);
+    const items = [...names.values()].filter((x) => kindOf(x.e) === kind);
     if (!items.length) return '';
     return `<div class="section-head"><h2>${title}</h2><span class="muted">${items.length}</span></div>
       ${items.map((x) => {
@@ -865,7 +947,15 @@ function viewProgressExercise(name) {
   const ser = exerciseSeries(rows);
   const day = (s) => fmtDate(s.date, { month: 'short', day: 'numeric', year: '2-digit' });
   let table;
-  if (ser.kind === 'strength') {
+  if (ser.kind === 'stretch') {
+    table = `<table class="sets mini-table"><tr><th>Date</th><th>Holds</th><th>Longest</th><th>Total</th></tr>
+      ${ser.data.slice().reverse().map((d) => `<tr>
+        <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
+        <td class="small">${d.sets.map((x) => `${x.holdSeconds}s`).join(', ')}</td>
+        <td>${d.longest}s</td>
+        <td>${d.total}s</td></tr>`).join('')}</table>
+      <p class="hint">Chart: total seconds held per session.</p>`;
+  } else if (ser.kind === 'strength') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Sets (weight×reps@RPE)</th><th>${ser.anyWeight ? 'e1RM' : 'Max'}</th><th>Vol.</th></tr>
       ${ser.data.slice().reverse().map((d) => `<tr>
         <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
@@ -1111,7 +1201,7 @@ const actions = {
   },
   'draft-set-add'() {
     const last = S.draft.sets[S.draft.sets.length - 1];
-    S.draft.sets.push(last ? { ...last } : { weight: null, reps: 8, rpe: 8 });
+    S.draft.sets.push(last ? { ...last } : S.draft.type === 'stretch' ? { holdSeconds: 30 } : { weight: null, reps: 8, rpe: 8 });
     renderSheet();
   },
   'draft-set-del'(b) {
@@ -1139,6 +1229,13 @@ const actions = {
     const e = s.entries[+b.dataset.i];
     const last = e.sets[e.sets.length - 1];
     const ls = last ? suggestOf(last) : {};
+    if (e.type === 'stretch') {
+      const h = last ? last.holdSeconds ?? ls.holdSeconds ?? null : null;
+      e.sets.push({ holdSeconds: null, done: false, target: { holdSeconds: last?.target?.holdSeconds ?? null }, suggest: { holdSeconds: h } });
+      saveSession(s, true);
+      render();
+      return;
+    }
     e.sets.push({
       weight: null, reps: null, rpe: null, done: false,
       target: last ? { ...last.target } : { weight: null, reps: null, rpe: null },
@@ -1156,6 +1253,23 @@ const actions = {
   rest(b) {
     const e = currentSessionFromRoute().entries[+b.dataset.i];
     startTimer({ title: e.name, phases: [{ name: 'Rest', secs: e.restSeconds, kind: 'rest' }], mini: true });
+  },
+  'hold-go'(b) {
+    const s = currentSessionFromRoute();
+    const e = s.entries[+b.dataset.i];
+    const set = e.sets[+b.dataset.k];
+    const secs = set.holdSeconds ?? suggestOf(set).holdSeconds;
+    if (!(secs > 0)) return toast('Enter a hold time first');
+    startTimer({
+      title: `${e.name} · set ${+b.dataset.k + 1}`,
+      phases: [{ name: 'Get ready', secs: 5, kind: 'prep' }, { name: 'Hold', secs, kind: 'work' }],
+      onDone: () => {
+        set.holdSeconds = secs;
+        set.done = true;
+        saveSession(s, true);
+        render();
+      },
+    });
   },
   'hiit-go'(b) {
     const s = currentSessionFromRoute();
@@ -1292,15 +1406,17 @@ document.addEventListener('change', (e) => {
   const row = c.closest('tr');
   if (c.checked) {
     const sg = suggestOf(set);
-    for (const f of ['weight', 'reps', 'rpe']) if (set[f] == null && sg[f] != null) set[f] = sg[f];
-    if (set.reps == null) {
+    const fields = SET_FIELDS[entry.type];
+    const required = SET_REQUIRED[entry.type];
+    for (const f of fields) if (set[f] == null && sg[f] != null) set[f] = sg[f];
+    if (set[required] == null) {
       set.done = false;
       c.checked = false;
-      toast('Enter reps before ticking this set');
+      toast(entry.type === 'stretch' ? 'Enter a hold time before ticking this set' : 'Enter reps before ticking this set');
       saveSession(s);
       return;
     }
-    for (const f of ['weight', 'reps', 'rpe']) row.querySelector(`[data-bind$=".${f}"]`).value = set[f] ?? '';
+    for (const f of fields) row.querySelector(`[data-bind$=".${f}"]`).value = set[f] ?? '';
   }
   saveSession(s);
   row.classList.toggle('done', c.checked);

@@ -12,6 +12,7 @@
   --strength: #4f8cff;
   --hiit: #ff7a45;
   --endurance: #34c77b;
+  --stretch: #b57bff;
   --radius: 14px;
   --tabbar: 62px;
   color-scheme: dark;
@@ -57,6 +58,7 @@ code { background: var(--card2); padding: 1px 5px; border-radius: 5px; font-size
 .badge.strength { background: color-mix(in srgb, var(--strength) 22%, transparent); color: var(--strength); }
 .badge.hiit { background: color-mix(in srgb, var(--hiit) 22%, transparent); color: var(--hiit); }
 .badge.endurance { background: color-mix(in srgb, var(--endurance) 22%, transparent); color: var(--endurance); }
+.badge.stretch { background: color-mix(in srgb, var(--stretch) 22%, transparent); color: var(--stretch); }
 
 .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
 .row.wrap { flex-wrap: wrap; }
@@ -195,3 +197,4 @@ table.mini-table a { color: var(--accent); text-decoration: none; }
 
 /* suggestions in the workout log read as faint, italic hints */
 table.sets.log input::placeholder { font-style: italic; color: #6c7385; }
+table.sets.stretch td:nth-child(3) { width: 1%; white-space: nowrap; }

@@ -2,7 +2,7 @@
 // The format is documented in README.md — keep the two in sync.
 
 import { uid } from './db.js';
-import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT } from './catalog.js';
+import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT } from './catalog.js';
 
 export const FORMAT_ID = 'openfit-routine';
 export const FORMAT_VERSION = 1;
@@ -56,6 +56,8 @@ export const EXAMPLE = {
             { type: 'strength', name: 'Leg Extension', equipment: 'leg_extension', sets: S3(90, 12, 9) },
             { type: 'strength', name: 'Seated Leg Curl', equipment: 'leg_curl', sets: S3(80, 12, 9) },
             { type: 'strength', name: 'Kettlebell Swing', equipment: 'kettlebell', sets: S3(53, 20, 7) },
+            { type: 'stretch', name: 'Couch Stretch', equipment: 'bodyweight', notes: 'One set per side.', sets: [{ holdSeconds: 45 }, { holdSeconds: 45 }] },
+            { type: 'stretch', name: 'Hamstring Stretch', equipment: 'stretch_strap', sets: [{ holdSeconds: 30 }, { holdSeconds: 30 }, { holdSeconds: 30 }] },
           ],
         },
         {
@@ -64,6 +66,7 @@ export const EXAMPLE = {
           exercises: [
             { type: 'cardio', cardioType: 'hiit', name: 'Rower Sprints', equipment: 'rowing_machine', workSeconds: 30, restSeconds: 90, rounds: 8 },
             { type: 'cardio', cardioType: 'endurance', name: 'Zone 2 Bike', equipment: 'stationary_bike', hrZone: 2, durationMinutes: 40 },
+            { type: 'stretch', name: 'Pigeon Pose', equipment: 'bodyweight', notes: 'One set per side.', sets: [{ holdSeconds: 60 }, { holdSeconds: 60 }] },
           ],
         },
       ],
@@ -73,6 +76,7 @@ export const EXAMPLE = {
 
 const strengthIds = STRENGTH_EQUIPMENT.map((e) => e.id).join(', ');
 const cardioIds = CARDIO_EQUIPMENT.map((e) => e.id).join(', ');
+const stretchIds = STRETCH_EQUIPMENT.map((e) => e.id).join(', ');
 
 export const LLM_PROMPT = `You are helping me write a workout routine for my workout app, OpenFit. Reply with ONLY a single JSON object (no commentary, no markdown code fences) that follows this exact format so I can import it.
 
@@ -100,7 +104,7 @@ Day
   "exercises": [ Exercise, ... ]     // required, in the order they are performed
 }
 
-Exercise is one of three kinds:
+Exercise is one of four kinds:
 
 1) Strength (anything with weight and reps)
 {
@@ -138,11 +142,22 @@ Exercise is one of three kinds:
   "notes": string                    // optional
 }
 
+4) Stretch (held stretches)
+{
+  "type": "stretch",
+  "name": string,                    // e.g. "Hamstring Stretch"
+  "equipment": string,               // one of: ${stretchIds}
+  "notes": string,                   // optional, e.g. "One set per side."
+  "sets": [ { "holdSeconds": number }, ... ]
+}
+- "sets" is ALWAYS an array with one object per set; "holdSeconds" is how long to hold the stretch for that set.
+- For one-sided stretches, use one set per side and say so in "notes".
+
 RULES
 - Output valid JSON only: double quotes, no comments, no trailing commas.
 - Use the equipment ids exactly as listed above.
 - Give every day a "weekday". If I don't say which days I train, spread the days sensibly across the week with rest days in between.
-- Any kind of exercise can appear on any day, mixed freely.
+- Any kind of exercise can appear on any day, mixed freely (e.g. stretches at the end of a strength day).
 
 EXAMPLE
 ${JSON.stringify(EXAMPLE, null, 2)}
@@ -183,6 +198,31 @@ function parseStrength(ex, path, errors) {
     restSeconds: num(ex.restSeconds),
     notes: ex.notes ? String(ex.notes) : '',
     sets: out,
+  };
+}
+
+function parseStretch(ex, path, errors) {
+  let sets = ex.sets;
+  if (!Array.isArray(sets) || sets.length === 0) {
+    errors.push(`${path}.sets: must be a non-empty array with one {holdSeconds} object per set`);
+    sets = [];
+  }
+  return {
+    id: uid(),
+    type: 'stretch',
+    name: String(ex.name || '').trim(),
+    equipment: ex.equipment ? String(ex.equipment) : 'bodyweight',
+    notes: ex.notes ? String(ex.notes) : '',
+    sets: sets.map((st, i) => {
+      const p = `${path}.sets[${i}]`;
+      if (typeof st !== 'object' || st === null) {
+        errors.push(`${p}: must be an object like {"holdSeconds": 30}`);
+        return { holdSeconds: null };
+      }
+      const holdSeconds = num(st.holdSeconds);
+      if (!isNum(holdSeconds) || holdSeconds <= 0) errors.push(`${p}.holdSeconds: must be a number > 0`);
+      return { holdSeconds };
+    }),
   };
 }
 
@@ -229,7 +269,8 @@ function parseExercise(ex, path, errors) {
   }
   if (type === 'strength') return parseStrength(ex, path, errors);
   if (type === 'cardio') return parseCardio(ex, path, errors);
-  errors.push(`${path}.type: must be "strength" or "cardio"`);
+  if (type === 'stretch') return parseStretch(ex, path, errors);
+  errors.push(`${path}.type: must be "strength", "cardio" or "stretch"`);
   return null;
 }
 

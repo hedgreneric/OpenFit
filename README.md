@@ -3,13 +3,14 @@
 A private, offline workout tracker that installs on your iPhone as an app (a PWA). You build your own routines, log every workout, and keep weeks of history. **All data stays on your phone.** No account, no server, no tracking.
 
 - **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix. Each day can be tied to a day of the week, and the Home screen suggests **today's** workout.
-- **Three exercise formats**, mixed freely on any day:
+- **Four exercise formats**, mixed freely on any day:
   - **Strength**: a group of sets, each with **weight, reps and RPE**.
   - **Cardio · HIIT**: **high-intensity time, rest time, number of rounds**, with a built-in interval timer.
   - **Cardio · Endurance**: **target heart-rate zone and duration**, with a countdown timer.
+  - **Stretch**: a group of sets, each with **how long to hold the stretch**, with a ▶ hold timer per set.
 - **Equipment library**: rack/barbell, dumbbells, cable machine, pull-up bar, dip station, leg extension, leg curl, back extension, medicine ball, kettlebells, leg press, Smith machine, and more. Cardio covers the stationary bike, treadmill, rowing machine, elliptical, stair climber, air bike, ski erg, jump rope and outdoor.
 - **Workout logging**: every set's weight, reps and RPE are editable each workout. Suggestions show faintly (weight from your history, reps/RPE from your routine). Type to override, tick ✓ to log; a blank field takes the suggestion. **Only ticked sets are saved to history.** A rest timer starts when you tick off a set.
-- **History** has two tabs. **Routines** shows past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT) or minutes (endurance), your best, the change since you started, and a chart.
+- **History** has two tabs. **Routines** shows past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT), minutes (endurance) or total hold time (stretch), your best, the change since you started, and a chart.
 - **JSON import/export** of routines, plus a **"Copy AI prompt"** button so any LLM can write routines for you.
 - **Full backup / restore** to a single JSON file.
 
@@ -54,6 +55,7 @@ Each set has empty **weight / reps / RPE** boxes showing faint, italic **suggest
 - **Unticked sets are not saved.** When you tap **Finish workout**, sets without ✓ (and cardio not marked **Done**) are dropped, and you're told how many. A workout with nothing ticked isn't saved at all.
 - Ticked sets feed **History → Exercises** (your progression per exercise) and next workout's suggestions. They also feed the "Last (date): …" line shown on each exercise.
 - Cardio works the same way: tick **Done** and a blank *Rounds done* / *Minutes* takes the target.
+- Stretches work like strength sets with one field, **Hold (sec)**. The suggestion is the routine's hold time (or last time's). Tap **▶ Hold** for a 5-second get-ready plus a countdown that ticks the set when it ends, or tick ✓ yourself.
 
 Ways to add a routine: **New routine** (build it in the app), **Import** a JSON file, paste JSON, or **Load sample** to see an example.
 
@@ -132,10 +134,27 @@ Routines are imported and exported as JSON in this format (version 1). A complet
 ```
 `hrZone` is 1–5: Z1 50–60%, Z2 60–70%, Z3 70–80%, Z4 80–90%, Z5 90–100% of max heart rate.
 
+### Exercise: Stretch
+```json
+{
+  "type": "stretch",
+  "name": "Couch Stretch",
+  "equipment": "bodyweight",
+  "notes": "One set per side.",
+  "sets": [
+    { "holdSeconds": 45 },
+    { "holdSeconds": 45 }
+  ]
+}
+```
+- `sets` is **always an array** with one object per set; `holdSeconds` is how long to hold the stretch for that set (a number > 0).
+- For one-sided stretches, use one set per side and say so in `notes`.
+- `equipment` and `notes` are optional (`equipment` defaults to `bodyweight`).
+
 ### Equipment ids
-| Strength | Cardio |
-| --- | --- |
-| `barbell` (rack / barbell), `dumbbell`, `cable`, `pullup_bar`, `dip_station`, `leg_extension`, `leg_curl`, `back_extension`, `medicine_ball`, `kettlebell`, `leg_press`, `smith_machine`, `machine` (other), `ez_bar`, `trap_bar`, `resistance_band`, `bodyweight` | `stationary_bike`, `treadmill`, `rowing_machine`, `elliptical`, `stair_climber`, `assault_bike`, `ski_erg`, `jump_rope`, `outdoor` |
+| Strength | Cardio | Stretch |
+| --- | --- | --- |
+| `barbell` (rack / barbell), `dumbbell`, `cable`, `pullup_bar`, `dip_station`, `leg_extension`, `leg_curl`, `back_extension`, `medicine_ball`, `kettlebell`, `leg_press`, `smith_machine`, `machine` (other), `ez_bar`, `trap_bar`, `resistance_band`, `bodyweight` | `stationary_bike`, `treadmill`, `rowing_machine`, `elliptical`, `stair_climber`, `assault_bike`, `ski_erg`, `jump_rope`, `outdoor` | `bodyweight` (bodyweight / mat), `resistance_band`, `stretch_strap`, `foam_roller`, `yoga_block`, `pullup_bar` |
 
 Unknown equipment ids are still accepted and shown as text, so you're never blocked by the list.
 
@@ -146,6 +165,7 @@ Unknown equipment ids are still accepted and shown as text, so you're never bloc
 - Also accepts `{"routine": {...}}`, a bare routine object, or a bare array of routines.
 - Strips ```` ```json ```` fences that chatbots tend to add.
 - `"type": "hiit"` / `"type": "endurance"` work as shorthand for cardio.
+- `type` must be `"strength"`, `"cardio"` or `"stretch"`.
 - If anything is invalid, **nothing is imported**, and you get a list of errors with exact paths (e.g. `routines[0].days[1].exercises[2].rounds: must be a number ≥ 1`).
 
 Importing always **adds** routines. It never overwrites existing ones. Export a routine from its page (**Export JSON** / **Copy JSON**) to share it or edit it by hand.
