@@ -11,6 +11,7 @@ const S = {
   sessions: [],
   settings: { unit: 'lb', maxHR: null },
   activeId: null,
+  activeRoutineId: null, // the one routine currently being run (week clock running)
   draft: null, // exercise being edited in the sheet
   sheet: null, // { onSave }
   importErrors: [],
@@ -27,6 +28,8 @@ async function load() {
   S.sessions = await db.all('sessions');
   S.settings = { ...S.settings, ...(await db.getMeta('settings', {})) };
   S.activeId = await db.getMeta('activeSessionId', null);
+  S.activeRoutineId = await db.getMeta('activeRoutineId', null);
+  if (S.activeRoutineId && !routineById(S.activeRoutineId)) S.activeRoutineId = null;
   if (S.activeId && !sessionById(S.activeId)) S.activeId = null;
   sortData();
 }
@@ -221,6 +224,51 @@ function fmtEdited(iso) {
   return date;
 }
 
+// ---- active routine + week limit
+// Only one routine is active at a time (meta "activeRoutineId").
+// r.durationWeeks: program length in weeks (null = no limit).
+// r.cycleStart: YYYY-MM-DD the active run began — set by "Start routine",
+// set to today again by "Restart week count".
+// Changing durationWeeks never touches cycleStart; the status is recomputed.
+function isActiveRoutine(r) {
+  return !!r && r.id === S.activeRoutineId;
+}
+function weekLimit(r) {
+  const n = Math.floor(Number(r.durationWeeks));
+  return n >= 1 ? n : null;
+}
+
+function daysBetween(a, b) {
+  const [y1, m1, d1] = a.split('-').map(Number);
+  const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 864e5);
+}
+
+function routineProgress(r) {
+  const limit = weekLimit(r);
+  if (!isActiveRoutine(r) || !r.cycleStart) return { started: false, limit, week: 0, over: false };
+  const week = Math.floor(Math.max(0, daysBetween(r.cycleStart, todayISO())) / 7) + 1;
+  return { started: true, limit, week, over: limit != null && week > limit };
+}
+
+function limitTag(r) {
+  const p = routineProgress(r);
+  if (p.over) return `<span class="tag over">Over ${p.limit}-week limit · week ${p.week}</span>`;
+  if (p.started && p.limit) return `<span class="tag">Week ${p.week} of ${p.limit}</span>`;
+  if (p.started) return `<span class="tag">Week ${p.week}</span>`;
+  if (p.limit) return `<span class="tag">${p.limit} weeks</span>`;
+  return '';
+}
+
+function limitStatus(r) {
+  const p = routineProgress(r);
+  const since = r.cycleStart ? fmtDate(r.cycleStart, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  if (!p.started) return `Not active. Tap <b>Start routine</b> to make it your current program and begin week 1 today.${p.limit ? '' : ' No week limit.'}`;
+  if (p.over) return `<b class="over-text">Past the ${p.limit}-week limit</b> — week ${p.week} since ${since}. You can keep using it, or restart the week count.`;
+  if (p.limit) return `Week ${p.week} of ${p.limit} — started ${since}.`;
+  return `Week ${p.week} — started ${since}. No week limit.`;
+}
+
 function weekdayTag(d) {
   return d.weekday ? `<span class="wd">${d.weekday.slice(0, 3)}</span>` : '';
 }
@@ -237,18 +285,22 @@ function viewHome() {
         <div class="row"><button class="btn" data-act="new-routine">New routine</button><button class="btn ghost" data-act="load-sample">Load sample</button></div>
         <div class="row"><a class="btn ghost" href="#/settings">Import JSON / AI prompt</a></div>
       </div>` : ''}
-    ${[...S.routines].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
+    ${[...S.routines].sort((a, b) => (isActiveRoutine(b) - isActiveRoutine(a)) || (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
       const next = nextDayFor(r);
       const isToday = next && next.weekday === todayWeekday();
+      const on = isActiveRoutine(r);
       return `
-      <div class="card">
+      <div class="card ${on ? 'active-routine' : ''}">
+        ${on ? '<div class="active-label">Current routine</div>' : ''}
         <a class="card-link" href="#/routine/${r.id}">
-          <div class="card-title">${esc(r.name)} <span class="chev">›</span></div>
+          <div class="card-title">${esc(r.name)} ${limitTag(r)} <span class="chev">›</span></div>
           ${r.description ? `<div class="muted">${esc(r.description)}</div>` : ''}
           <div class="day-chips">${r.days.map((d) => `<span class="day-chip">${weekdayTag(d)}${esc(d.name)}</span>`).join('')}</div>
           <div class="muted small">Last modified ${fmtEdited(r.updatedAt)}</div>
         </a>
-        ${next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''}
+        ${on
+          ? next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''
+          : `<div class="row"><button class="btn ghost" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button></div>`}
       </div>`;
     }).join('')}
     ${S.routines.length ? `<div class="row"><button class="btn ghost" data-act="new-routine">+ New routine</button><a class="btn ghost" href="#/settings">Import</a></div>` : ''}
@@ -261,7 +313,14 @@ function viewHome() {
 function viewRoutine(id) {
   const r = routineById(id);
   if (!r) return notFound();
-  scopes.routine = { obj: r, save: () => saveRoutine(r) };
+  scopes.routine = {
+    obj: r,
+    save: () => {
+      saveRoutine(r);
+      const el = document.getElementById('limit-status');
+      if (el) el.innerHTML = limitStatus(r);
+    },
+  };
   return `
     <header class="top"><a href="#/" class="back">‹ Home</a><span class="muted small">Modified ${fmtEdited(r.updatedAt)}</span></header>
     <div class="card">
@@ -273,6 +332,19 @@ function viewRoutine(id) {
           <option value="kg" ${r.unit === 'kg' ? 'selected' : ''}>kg</option>
         </select>
       </label>
+    </div>
+    <div class="section-head"><h2>Program length</h2>${limitTag(r)}</div>
+    <div class="card">
+      <label>Week limit (blank = no limit)
+        <input data-bind="routine:durationWeeks" data-num inputmode="numeric" placeholder="∞" value="${weekLimit(r) ?? ''}">
+      </label>
+      <p class="hint" id="limit-status">${limitStatus(r)}</p>
+      <div class="row wrap">
+        ${isActiveRoutine(r)
+          ? `<button class="btn small ghost" data-act="routine-reset" data-r="${r.id}">↺ Restart week count</button>
+             <button class="btn small ghost danger-text" data-act="routine-end" data-r="${r.id}">End routine</button>`
+          : `<button class="btn small" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button>`}
+      </div>
     </div>
     <div class="section-head"><h2>Days</h2><button class="btn small" data-act="add-day" data-r="${r.id}">+ Day</button></div>
     ${r.days.length === 0 ? '<p class="muted">No days yet.</p>' : ''}
@@ -1069,6 +1141,7 @@ async function restoreBackup(text) {
   for (const r of data.routines || []) await db.put('routines', r);
   for (const s of data.sessions || []) await db.put('sessions', s);
   if (data.settings) await db.setMeta('settings', { ...S.settings, ...data.settings });
+  if (data.activeRoutineId) await db.setMeta('activeRoutineId', data.activeRoutineId);
   await load();
   toast('Backup restored');
   render();
@@ -1079,7 +1152,7 @@ async function restoreBackup(text) {
 const actions = {
   async 'new-routine'() {
     const now = new Date().toISOString();
-    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', days: [{ id: uid(), name: 'Day 1', weekday: null, notes: '', exercises: [] }], createdAt: now, updatedAt: now };
+    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', durationWeeks: null, cycleStart: null, days: [{ id: uid(), name: 'Day 1', weekday: null, notes: '', exercises: [] }], createdAt: now, updatedAt: now };
     S.routines.push(r);
     await saveRoutine(r, true);
     go('routine/' + r.id);
@@ -1135,11 +1208,42 @@ const actions = {
     await saveRoutine(routines[0], true);
     go('routine/' + routines[0].id);
   },
+  async 'routine-activate'(b) {
+    const r = routineById(b.dataset.r);
+    const cur = routineById(S.activeRoutineId);
+    if (cur && cur !== r && !confirm(`"${cur.name}" is your current routine. Stop it and start "${r.name}"? History from both is kept.`)) return;
+    r.cycleStart = todayISO();
+    await db.put('routines', clone(r)); // starting isn't an edit: "last modified" stays
+    S.activeRoutineId = r.id;
+    await db.setMeta('activeRoutineId', r.id);
+    toast(`Started "${r.name}" — week 1`);
+    go('');
+    render();
+  },
+  async 'routine-reset'(b) {
+    const r = routineById(b.dataset.r);
+    if (!confirm(`Restart the week count for "${r.name}"? Week 1 begins today. Your workout history is kept.`)) return;
+    r.cycleStart = todayISO();
+    await db.put('routines', clone(r));
+    toast('Week count restarted');
+    render();
+  },
+  async 'routine-end'(b) {
+    const r = routineById(b.dataset.r);
+    if (!confirm(`End "${r.name}" as your current routine? You can start it again any time. History is kept.`)) return;
+    S.activeRoutineId = null;
+    await db.setMeta('activeRoutineId', null);
+    render();
+  },
   async 'routine-del'(b) {
     const r = routineById(b.dataset.r);
     if (!confirm(`Delete routine "${r.name}"? Logged workouts are kept.`)) return;
     S.routines = S.routines.filter((x) => x !== r);
     await db.del('routines', r.id);
+    if (isActiveRoutine(r)) {
+      S.activeRoutineId = null;
+      await db.setMeta('activeRoutineId', null);
+    }
     go('');
   },
 
@@ -1346,6 +1450,7 @@ const actions = {
       version: 1,
       exportedAt: new Date().toISOString(),
       settings: S.settings,
+      activeRoutineId: S.activeRoutineId,
       routines: S.routines,
       sessions: S.sessions,
     });

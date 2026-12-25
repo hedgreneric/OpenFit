@@ -6,6 +6,7 @@
       "name": "Push / Pull / Legs + Cardio",
       "description": "4-day split with one conditioning day.",
       "unit": "lb",
+      "durationWeeks": 8,
       "days": [
         {
           "name": "Push",

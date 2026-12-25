@@ -2,6 +2,7 @@
 
 A private, offline workout tracker that installs on your iPhone as an app (a PWA). You build your own routines, log every workout, and keep weeks of history. **All data stays on your phone.** No account, no server, no tracking.
 
+- **One current routine at a time**, with an optional **week limit**: tap **▶ Start routine** to make it your current program. It sits at the top of Home, highlighted in blue, with a "Week 3 of 8" tag, or an **over-limit** tag once you pass the limit (it stays fully usable).
 - **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix. Each day can be tied to a day of the week, and the Home screen suggests **today's** workout.
 - **Four exercise formats**, mixed freely on any day:
   - **Strength**: a group of sets, each with **weight, reps and RPE**.
@@ -36,10 +37,19 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 
 | Tab | What it does |
 | --- | --- |
-| **🏠 Home** | All your routines, most recently modified first, with their days, weekdays and **last-modified date**. Each has a **Today: ‹day›** button when a day is scheduled for today, otherwise **Start ‹next day›** (it rotates through the days). Tap a routine to edit its days, or a day to edit its exercises and weekday. |
+| **🏠 Home** | Your **current routine** first (highlighted in blue), then the rest, most recently modified first, each with its days, weekdays, week-limit tag and **last-modified date**. The current routine has a **Today: ‹day›** button when a day is scheduled for today, otherwise **Start ‹next day›** (it rotates through the days). Other routines have **▶ Start routine**. Tap a routine to edit it, or a day to edit its exercises and weekday. |
 | **Workout** | The workout in progress. See [Logging a workout](#logging-a-workout). HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. |
 | **History** | **Routines** tab: past workouts grouped by routine and week. Tap one to view or edit it. **Exercises** tab: every exercise ever logged, with its progression. Tap one for the full session-by-session table. |
 | **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
+
+### Current routine and week limit
+
+- **▶ Start routine** makes a routine your current program and starts its week clock today (week 1). Only one routine can be current. Starting another asks first, then the old one becomes inactive (its history is kept).
+- **Week limit** (routine page → *Program length*, or `durationWeeks` in JSON): how many weeks to run the program. Blank / `null` means no limit.
+- Home shows **Week N of M** on the current routine. Once you're past the limit it shows **Over M-week limit · week N** in amber. You can keep using it as long as you like.
+- Changing the limit mid-way keeps the routine's start date and just re-checks against the new limit (e.g. week 6 of a 4-week limit becomes week 6 of 8 if you raise it to 8).
+- **↺ Restart week count** (routine page) sets the start to today, so you're back to week 1. **End routine** makes it inactive without starting another.
+- You can still open any routine and start a single day from it, current or not.
 
 ### Logging a workout
 
@@ -74,6 +84,7 @@ Routines are imported and exported as JSON in this format (version 1). A complet
       "name": "Push / Pull / Legs",       // required
       "description": "Optional text",     // optional
       "unit": "lb",                       // optional: "lb" (default) or "kg"
+      "durationWeeks": 8,                 // optional: week limit for the program; null or omitted = no limit
       "days": [                           // required, in order
         {
           "name": "Push",                 // required
@@ -157,6 +168,9 @@ Routines are imported and exported as JSON in this format (version 1). A complet
 | `barbell` (rack / barbell), `dumbbell`, `cable`, `pullup_bar`, `dip_station`, `leg_extension`, `leg_curl`, `back_extension`, `medicine_ball`, `kettlebell`, `leg_press`, `smith_machine`, `machine` (other), `ez_bar`, `trap_bar`, `resistance_band`, `bodyweight` | `stationary_bike`, `treadmill`, `rowing_machine`, `elliptical`, `stair_climber`, `assault_bike`, `ski_erg`, `jump_rope`, `outdoor` | `bodyweight` (bodyweight / mat), `resistance_band`, `stretch_strap`, `foam_roller`, `yoga_block`, `pullup_bar` |
 
 Unknown equipment ids are still accepted and shown as text, so you're never blocked by the list.
+
+### durationWeeks
+A whole number of weeks ≥ 1, or `null` / omitted for no limit. The week clock itself (when you pressed **Start routine**) is app state, not part of the routine file. It's included in full backups but not in routine exports, so a shared routine always starts fresh.
 
 ### Weekday
 `weekday` on each day is one of `"Monday"` … `"Sunday"` (3-letter forms like `"mon"` and any capitalization are accepted on import and normalized), or `null` if the day isn't tied to a weekday. Exports always include it.

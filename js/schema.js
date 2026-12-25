@@ -19,6 +19,7 @@ export const EXAMPLE = {
       name: 'Push / Pull / Legs + Cardio',
       description: '4-day split with one conditioning day.',
       unit: 'lb',
+      durationWeeks: 8,
       days: [
         {
           name: 'Push',
@@ -92,6 +93,7 @@ Routine
   "name": string,                    // required
   "description": string,             // optional
   "unit": "lb" | "kg",               // optional, weight unit for this routine (default "lb")
+  "durationWeeks": number | null,    // optional: how many weeks to run this program (e.g. 8); null or omitted = no limit
   "days": [ Day, ... ]               // required, in order (e.g. "Day 1", "Push", "Monday")
 }
 
@@ -293,6 +295,10 @@ function parseRoutine(r, path, errors) {
   if (!Array.isArray(r.days) || r.days.length === 0) {
     errors.push(`${path}.days: must be a non-empty array`);
   }
+  const durationWeeks = num(r.durationWeeks ?? r.weeks ?? null);
+  if (durationWeeks !== null && (!Number.isInteger(durationWeeks) || durationWeeks < 1)) {
+    errors.push(`${path}.durationWeeks: must be a whole number of weeks ≥ 1, or null for no limit`);
+  }
   const days = (Array.isArray(r.days) ? r.days : []).map((d, i) => {
     const dp = `${path}.days[${i}]`;
     if (typeof d !== 'object' || d === null) {
@@ -318,6 +324,8 @@ function parseRoutine(r, path, errors) {
     name: String(r.name || '').trim(),
     description: r.description ? String(r.description) : '',
     unit: unit === 'kg' ? 'kg' : 'lb',
+    durationWeeks: Number.isInteger(durationWeeks) && durationWeeks >= 1 ? durationWeeks : null,
+    cycleStart: null,
     days: days.filter(Boolean),
     createdAt: now,
     updatedAt: now,
@@ -368,6 +376,7 @@ export function exportRoutines(routines) {
       name: r.name,
       ...(r.description ? { description: r.description } : {}),
       unit: r.unit || 'lb',
+      durationWeeks: Number.isInteger(Number(r.durationWeeks)) && Number(r.durationWeeks) >= 1 ? Number(r.durationWeeks) : null,
       days: r.days.map((d) => ({
         name: d.name,
         weekday: d.weekday || null,
