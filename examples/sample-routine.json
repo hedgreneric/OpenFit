@@ -1,0 +1,175 @@
+{
+  "format": "openfit-routine",
+  "version": 1,
+  "routines": [
+    {
+      "name": "Push / Pull / Legs + Cardio",
+      "description": "4-day split with one conditioning day.",
+      "unit": "lb",
+      "days": [
+        {
+          "name": "Push",
+          "exercises": [
+            {
+              "type": "strength",
+              "name": "Bench Press",
+              "equipment": "barbell",
+              "restSeconds": 180,
+              "sets": [
+                {
+                  "weight": 135,
+                  "reps": 10,
+                  "rpe": 6
+                },
+                {
+                  "weight": 185,
+                  "reps": 6,
+                  "rpe": 8
+                },
+                {
+                  "weight": 185,
+                  "reps": 6,
+                  "rpe": 8.5
+                }
+              ]
+            },
+            {
+              "type": "strength",
+              "name": "Dip",
+              "equipment": "dip_station",
+              "sets": 3,
+              "reps": 10,
+              "weight": null,
+              "rpe": 8
+            },
+            {
+              "type": "strength",
+              "name": "Triceps Pushdown",
+              "equipment": "cable",
+              "sets": [
+                {
+                  "weight": 50,
+                  "reps": 12,
+                  "rpe": 8
+                },
+                {
+                  "weight": 50,
+                  "reps": 12,
+                  "rpe": 9
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Pull",
+          "exercises": [
+            {
+              "type": "strength",
+              "name": "Pull-up",
+              "equipment": "pullup_bar",
+              "sets": 4,
+              "reps": 8,
+              "weight": null,
+              "rpe": 8
+            },
+            {
+              "type": "strength",
+              "name": "Seated Cable Row",
+              "equipment": "cable",
+              "sets": 3,
+              "reps": 10,
+              "weight": 120,
+              "rpe": 8
+            },
+            {
+              "type": "strength",
+              "name": "Back Extension",
+              "equipment": "back_extension",
+              "sets": 3,
+              "reps": 15,
+              "weight": 25,
+              "rpe": 7
+            }
+          ]
+        },
+        {
+          "name": "Legs",
+          "exercises": [
+            {
+              "type": "strength",
+              "name": "Back Squat",
+              "equipment": "barbell",
+              "sets": [
+                {
+                  "weight": 225,
+                  "reps": 5,
+                  "rpe": 7
+                },
+                {
+                  "weight": 225,
+                  "reps": 5,
+                  "rpe": 8
+                },
+                {
+                  "weight": 225,
+                  "reps": 5,
+                  "rpe": 9
+                }
+              ]
+            },
+            {
+              "type": "strength",
+              "name": "Leg Extension",
+              "equipment": "leg_extension",
+              "sets": 3,
+              "reps": 12,
+              "weight": 90,
+              "rpe": 9
+            },
+            {
+              "type": "strength",
+              "name": "Seated Leg Curl",
+              "equipment": "leg_curl",
+              "sets": 3,
+              "reps": 12,
+              "weight": 80,
+              "rpe": 9
+            },
+            {
+              "type": "strength",
+              "name": "Kettlebell Swing",
+              "equipment": "kettlebell",
+              "sets": 3,
+              "reps": 20,
+              "weight": 53,
+              "rpe": 7
+            }
+          ]
+        },
+        {
+          "name": "Conditioning",
+          "exercises": [
+            {
+              "type": "cardio",
+              "cardioType": "hiit",
+              "name": "Rower Sprints",
+              "equipment": "rowing_machine",
+              "workSeconds": 30,
+              "restSeconds": 90,
+              "rounds": 8
+            },
+            {
+              "type": "cardio",
+              "cardioType": "endurance",
+              "name": "Zone 2 Bike",
+              "equipment": "stationary_bike",
+              "hrZone": 2,
+              "durationMinutes": 40
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

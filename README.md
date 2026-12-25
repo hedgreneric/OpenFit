@@ -1,0 +1,211 @@
+# OpenFit
+
+A private, offline workout tracker that installs on your iPhone as an app (a PWA). You build your own routines, log every workout, and keep weeks of history. **All data stays on your phone.** No account, no server, no tracking.
+
+- **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix.
+- **Three exercise formats**, mixed freely on any day:
+  - **Strength**: a group of sets, each with **weight, reps and RPE**.
+  - **Cardio · HIIT**: **high-intensity time, rest time, number of rounds**, with a built-in interval timer.
+  - **Cardio · Endurance**: **target heart-rate zone and duration**, with a countdown timer.
+- **Equipment library**: rack/barbell, dumbbells, cable machine, pull-up bar, dip station, leg extension, leg curl, back extension, medicine ball, kettlebells, leg press, Smith machine, and more. Cardio covers the stationary bike, treadmill, rowing machine, elliptical, stair climber, air bike, ski erg, jump rope and outdoor.
+- **Workout logging**: your routine's targets are pre-filled, last time's numbers are shown, and a rest timer starts automatically when you tick off a set.
+- **History & progress**: workouts are grouped by week. Each exercise has a progress view with estimated 1RM (strength), rounds (HIIT) or minutes (endurance).
+- **JSON import/export** of routines, plus a **"Copy AI prompt"** button so any LLM can write routines for you.
+- **Full backup / restore** to a single JSON file.
+
+---
+
+## Install on your iPhone
+
+A PWA has to be opened once from an `https://` address so iOS can install it. After that it runs offline from your home screen and keeps its data on the device. The free, simplest host is **GitHub Pages**:
+
+1. Push this repo to GitHub (see [Publishing](#publishing-to-github--github-pages) below) and turn on GitHub Pages.
+2. On your iPhone, open `https://<your-username>.github.io/OpenFit/` in **Safari**.
+3. Tap **Share → Add to Home Screen → Add**.
+4. Launch **OpenFit** from the home screen. Open it once while online so every file is cached. From then on it works with no connection.
+
+> **Your data never leaves the phone.** GitHub Pages only serves the app's code. Routines and workouts are saved in the app's on-device storage (IndexedDB), and the app makes no network requests with your data. Use **Settings → Export full backup** now and then (save it to Files/iCloud Drive), because deleting the home-screen app also deletes its data.
+
+### Updating the app
+After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) and push. The phone picks up the new version in the background, and you'll see it the next time you open the app. Your data is not affected.
+
+---
+
+## Using it
+
+| Tab | What it does |
+| --- | --- |
+| **Routines** | Your routines, each with a **Start ‹next day›** button (it rotates through the days). Tap a routine to edit its days, or a day to edit its exercises. |
+| **Workout** | The workout in progress. Type weight/reps/RPE and tick ✓ for each set. HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. **Finish workout** saves it to history. |
+| **History** | Past workouts grouped by week. Tap one to view or edit it. **Progress ›** shows per-exercise trends. |
+| **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
+
+Ways to add a routine: **New routine** (build it in the app), **Import** a JSON file, paste JSON, or **Load sample** to see an example.
+
+---
+
+## Routine JSON format
+
+Routines are imported and exported as JSON in this format (version 1). A complete example is in [`examples/sample-routine.json`](examples/sample-routine.json).
+
+```jsonc
+{
+  "format": "openfit-routine",   // required, exactly this string
+  "version": 1,                  // required
+  "routines": [                  // one or more routines
+    {
+      "name": "Push / Pull / Legs",       // required
+      "description": "Optional text",     // optional
+      "unit": "lb",                       // optional: "lb" (default) or "kg"
+      "days": [                           // required, in order
+        {
+          "name": "Push",                 // required
+          "notes": "Optional",            // optional
+          "exercises": [ /* Exercise objects, in order */ ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Exercise: Strength
+```json
+{
+  "type": "strength",
+  "name": "Bench Press",
+  "equipment": "barbell",
+  "restSeconds": 180,
+  "notes": "Pause on chest",
+  "sets": [
+    { "weight": 135, "reps": 10, "rpe": 6 },
+    { "weight": 185, "reps": 6,  "rpe": 8 },
+    { "weight": 185, "reps": 6,  "rpe": 8.5 }
+  ]
+}
+```
+- Each object in `sets` is one round of that exercise. They are grouped under the exercise and can all be different (warm-ups, top sets, back-offs, pyramids).
+- `weight`: number in the routine's unit, or `null` for bodyweight / pick on the day.
+- `reps`: number.
+- `rpe`: Rate of Perceived Exertion, 1–10 (half steps like `7.5` allowed), or `null`.
+- Shorthand when all sets are identical: `"sets": 3, "reps": 10, "weight": 135, "rpe": 8`.
+- `restSeconds`, `notes`: optional.
+
+### Exercise: Cardio · HIIT
+```json
+{
+  "type": "cardio",
+  "cardioType": "hiit",
+  "name": "Rower Sprints",
+  "equipment": "rowing_machine",
+  "workSeconds": 30,
+  "restSeconds": 90,
+  "rounds": 8
+}
+```
+
+### Exercise: Cardio · Endurance
+```json
+{
+  "type": "cardio",
+  "cardioType": "endurance",
+  "name": "Zone 2 Bike",
+  "equipment": "stationary_bike",
+  "hrZone": 2,
+  "durationMinutes": 40
+}
+```
+`hrZone` is 1–5: Z1 50–60%, Z2 60–70%, Z3 70–80%, Z4 80–90%, Z5 90–100% of max heart rate.
+
+### Equipment ids
+| Strength | Cardio |
+| --- | --- |
+| `barbell` (rack / barbell), `dumbbell`, `cable`, `pullup_bar`, `dip_station`, `leg_extension`, `leg_curl`, `back_extension`, `medicine_ball`, `kettlebell`, `leg_press`, `smith_machine`, `machine` (other), `ez_bar`, `trap_bar`, `resistance_band`, `bodyweight` | `stationary_bike`, `treadmill`, `rowing_machine`, `elliptical`, `stair_climber`, `assault_bike`, `ski_erg`, `jump_rope`, `outdoor` |
+
+Unknown equipment ids are still accepted and shown as text, so you're never blocked by the list.
+
+### How lenient the importer is
+- Also accepts `{"routine": {...}}`, a bare routine object, or a bare array of routines.
+- Strips ```` ```json ```` fences that chatbots tend to add.
+- `"type": "hiit"` / `"type": "endurance"` work as shorthand for cardio.
+- If anything is invalid, **nothing is imported**, and you get a list of errors with exact paths (e.g. `routines[0].days[1].exercises[2].rounds: must be a number ≥ 1`).
+
+Importing always **adds** routines. It never overwrites existing ones. Export a routine from its page (**Export JSON** / **Copy JSON**) to share it or edit it by hand.
+
+---
+
+## Making routines with an AI (Copy AI prompt)
+
+1. Open **Settings → Make a routine with AI → 📋 Copy AI prompt**.
+2. Paste it into ChatGPT, Claude, Gemini, or any other LLM. The prompt explains the whole JSON format above, lists the equipment ids, includes a full example, and ends with *"Now, here is the routine I want:"*.
+3. Type what you want after it. For example: *"4 days a week, hypertrophy focus, I have a full gym, add two 20-minute zone 2 sessions and one rowing HIIT finisher, use kg"*.
+4. Copy the AI's JSON reply, then go to **Settings → Import a routine**, paste it, and tap **Import pasted JSON**. If something is off, the error list tells you (or the AI) exactly what to fix.
+
+The prompt text lives in [`js/schema.js`](js/schema.js) (`LLM_PROMPT`). If you change the format, update it there and in this README.
+
+---
+
+## Backup format
+
+**Settings → Export full backup** writes `openfit-backup-YYYY-MM-DD.json`:
+
+```jsonc
+{
+  "format": "openfit-backup",
+  "version": 1,
+  "exportedAt": "2026-12-24T18:00:00.000Z",
+  "settings": { "unit": "lb", "maxHR": 190 },
+  "routines": [ /* routines, with ids */ ],
+  "sessions": [ /* every logged workout */ ]
+}
+```
+
+**Restore backup** merges by id: matching items are overwritten and everything else is kept. So restoring onto a fresh phone gives you everything back.
+
+---
+
+## Development
+
+No build step and no dependencies. It's plain HTML, CSS and ES modules.
+
+```bash
+cd OpenFit
+python3 -m http.server 8000
+# open http://localhost:8000
+```
+
+```
+index.html              app shell
+manifest.webmanifest    PWA manifest
+sw.js                   service worker (offline cache) — bump CACHE on every release
+css/styles.css
+js/app.js               router, views, workout logging, history, settings
+js/schema.js            routine JSON parsing/validation/export + the AI prompt
+js/catalog.js           equipment, exercise suggestions, HR zones
+js/db.js                IndexedDB storage
+js/timer.js             interval / rest timer
+js/ui.js                helpers (copy, download/share, formatting)
+icons/                  app icons (regenerate with: python3 tools/make-icons.py)
+examples/               sample routine JSON
+```
+
+---
+
+## Publishing to GitHub + GitHub Pages
+
+```bash
+# from inside the OpenFit folder, with the GitHub CLI:
+gh repo create OpenFit --public --source=. --remote=origin --push
+gh api -X POST repos/{owner}/OpenFit/pages -f "source[branch]=main" -f "source[path]=/"
+```
+
+Or without the CLI: create an empty repo named `OpenFit` on github.com, then
+
+```bash
+git remote add origin https://github.com/<your-username>/OpenFit.git
+git push -u origin main
+```
+
+and enable Pages under **Settings → Pages → Deploy from a branch → `main` / `(root)`**. The app will be at `https://<your-username>.github.io/OpenFit/` within a minute or two.
+
+> GitHub Pages on a free account needs a **public** repo. That's fine here: the repo only holds the app's code, never your workout data.

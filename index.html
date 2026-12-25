@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenFit</title>
+  <meta name="description" content="OpenFit — a private, offline workout tracker. Your data stays on your device.">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="OpenFit">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <main id="main"></main>
+
+  <nav class="tabbar">
+    <a href="#/" data-tab="home"><span class="ti">🏋️</span>Routines</a>
+    <a href="#/workout" data-tab="workout"><span class="ti">⏱️</span>Workout</a>
+    <a href="#/history" data-tab="history"><span class="ti">📅</span>History</a>
+    <a href="#/settings" data-tab="settings"><span class="ti">⚙️</span>Settings</a>
+  </nav>
+
+  <div id="sheet"></div>
+  <div id="timer"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <noscript>OpenFit needs JavaScript enabled.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
