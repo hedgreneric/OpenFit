@@ -7,6 +7,10 @@ import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT } from './catalog.js';
 export const FORMAT_ID = 'openfit-routine';
 export const FORMAT_VERSION = 1;
 
+const S3 = (weight, reps, rpe, n = 3) => Array.from({ length: n }, () => ({ weight, reps, rpe }));
+
+export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
 export const EXAMPLE = {
   format: FORMAT_ID,
   version: FORMAT_VERSION,
@@ -18,6 +22,7 @@ export const EXAMPLE = {
       days: [
         {
           name: 'Push',
+          weekday: 'Monday',
           exercises: [
             {
               type: 'strength',
@@ -30,29 +35,32 @@ export const EXAMPLE = {
                 { weight: 185, reps: 6, rpe: 8.5 },
               ],
             },
-            { type: 'strength', name: 'Dip', equipment: 'dip_station', sets: 3, reps: 10, weight: null, rpe: 8 },
+            { type: 'strength', name: 'Dip', equipment: 'dip_station', sets: S3(null, 10, 8) },
             { type: 'strength', name: 'Triceps Pushdown', equipment: 'cable', sets: [{ weight: 50, reps: 12, rpe: 8 }, { weight: 50, reps: 12, rpe: 9 }] },
           ],
         },
         {
           name: 'Pull',
+          weekday: 'Tuesday',
           exercises: [
-            { type: 'strength', name: 'Pull-up', equipment: 'pullup_bar', sets: 4, reps: 8, weight: null, rpe: 8 },
-            { type: 'strength', name: 'Seated Cable Row', equipment: 'cable', sets: 3, reps: 10, weight: 120, rpe: 8 },
-            { type: 'strength', name: 'Back Extension', equipment: 'back_extension', sets: 3, reps: 15, weight: 25, rpe: 7 },
+            { type: 'strength', name: 'Pull-up', equipment: 'pullup_bar', sets: S3(null, 8, 8, 4) },
+            { type: 'strength', name: 'Seated Cable Row', equipment: 'cable', sets: S3(120, 10, 8) },
+            { type: 'strength', name: 'Back Extension', equipment: 'back_extension', sets: S3(25, 15, 7) },
           ],
         },
         {
           name: 'Legs',
+          weekday: 'Thursday',
           exercises: [
-            { type: 'strength', name: 'Back Squat', equipment: 'barbell', sets: [{ weight: 225, reps: 5, rpe: 7 }, { weight: 225, reps: 5, rpe: 8 }, { weight: 225, reps: 5, rpe: 9 }] },
-            { type: 'strength', name: 'Leg Extension', equipment: 'leg_extension', sets: 3, reps: 12, weight: 90, rpe: 9 },
-            { type: 'strength', name: 'Seated Leg Curl', equipment: 'leg_curl', sets: 3, reps: 12, weight: 80, rpe: 9 },
-            { type: 'strength', name: 'Kettlebell Swing', equipment: 'kettlebell', sets: 3, reps: 20, weight: 53, rpe: 7 },
+            { type: 'strength', name: 'Back Squat', equipment: 'barbell', restSeconds: 180, sets: [{ weight: 225, reps: 5, rpe: 7 }, { weight: 225, reps: 5, rpe: 8 }, { weight: 225, reps: 5, rpe: 9 }] },
+            { type: 'strength', name: 'Leg Extension', equipment: 'leg_extension', sets: S3(90, 12, 9) },
+            { type: 'strength', name: 'Seated Leg Curl', equipment: 'leg_curl', sets: S3(80, 12, 9) },
+            { type: 'strength', name: 'Kettlebell Swing', equipment: 'kettlebell', sets: S3(53, 20, 7) },
           ],
         },
         {
           name: 'Conditioning',
+          weekday: 'Saturday',
           exercises: [
             { type: 'cardio', cardioType: 'hiit', name: 'Rower Sprints', equipment: 'rowing_machine', workSeconds: 30, restSeconds: 90, rounds: 8 },
             { type: 'cardio', cardioType: 'endurance', name: 'Zone 2 Bike', equipment: 'stationary_bike', hrZone: 2, durationMinutes: 40 },
@@ -85,7 +93,9 @@ Routine
 
 Day
 {
-  "name": string,                    // required
+  "name": string,                    // required, e.g. "Push", "Upper A", "Long Run"
+  "weekday": "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday" | "Sunday" | null,
+                                     // required: the day of the week this workout is done (null = any day)
   "notes": string,                   // optional
   "exercises": [ Exercise, ... ]     // required, in the order they are performed
 }
@@ -101,10 +111,9 @@ Exercise is one of three kinds:
   "notes": string,                   // optional, cues/tempo/etc.
   "sets": [ { "weight": number|null, "reps": number, "rpe": number|null }, ... ]
 }
-- Each object in "sets" is one round/set of that exercise. Sets can differ (warm-up, top set, back-off sets, pyramids).
+- "sets" is ALWAYS an array with one object per set, even when every set is identical (3 identical sets = 3 objects). Sets can differ (warm-up, top set, back-off sets, pyramids).
 - "weight" is in the routine's unit. Use null for bodyweight or when I should pick the weight on the day.
 - "rpe" is Rate of Perceived Exertion from 1 to 10 (half steps like 7.5 allowed), or null.
-- Shorthand when every set is the same: "sets": 3, "reps": 10, "weight": 135, "rpe": 8
 
 2) HIIT cardio (intervals)
 {
@@ -132,6 +141,7 @@ Exercise is one of three kinds:
 RULES
 - Output valid JSON only: double quotes, no comments, no trailing commas.
 - Use the equipment ids exactly as listed above.
+- Give every day a "weekday". If I don't say which days I train, spread the days sensibly across the week with rest days in between.
 - Any kind of exercise can appear on any day, mixed freely.
 
 EXAMPLE
@@ -147,13 +157,8 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
 function parseStrength(ex, path, errors) {
   let sets = ex.sets;
-  if (isNum(sets) || (typeof sets === 'string' && sets.trim() !== '' && !isNaN(sets))) {
-    const n = Math.round(Number(sets));
-    if (n < 1 || n > 50) errors.push(`${path}.sets: must be between 1 and 50`);
-    sets = Array.from({ length: Math.max(0, Math.min(n, 50)) }, () => ({ weight: ex.weight, reps: ex.reps, rpe: ex.rpe }));
-  }
   if (!Array.isArray(sets) || sets.length === 0) {
-    errors.push(`${path}.sets: must be a non-empty array of {weight, reps, rpe} (or a number with reps/weight/rpe on the exercise)`);
+    errors.push(`${path}.sets: must be a non-empty array with one {weight, reps, rpe} object per set`);
     sets = [];
   }
   const out = sets.map((s, i) => {
@@ -228,6 +233,14 @@ function parseExercise(ex, path, errors) {
   return null;
 }
 
+// "mon", "Monday", "MONDAY" -> "Monday"; null/"" -> null; anything else -> undefined (invalid)
+export function normalizeWeekday(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const t = String(v).trim().toLowerCase();
+  const hit = WEEKDAYS.find((d) => d.toLowerCase() === t || d.slice(0, 3).toLowerCase() === t);
+  return hit;
+}
+
 function parseRoutine(r, path, errors) {
   if (typeof r !== 'object' || r === null) {
     errors.push(`${path}: must be an object`);
@@ -246,9 +259,12 @@ function parseRoutine(r, path, errors) {
       return null;
     }
     if (!Array.isArray(d.exercises)) errors.push(`${dp}.exercises: must be an array`);
+    const weekday = normalizeWeekday(d.weekday);
+    if (weekday === undefined) errors.push(`${dp}.weekday: must be a day of the week (e.g. "Monday") or null`);
     return {
       id: uid(),
       name: String(d.name || `Day ${i + 1}`).trim(),
+      weekday: weekday || null,
       notes: d.notes ? String(d.notes) : '',
       exercises: (Array.isArray(d.exercises) ? d.exercises : [])
         .map((ex, j) => parseExercise(ex, `${dp}.exercises[${j}]`, errors))
@@ -313,6 +329,7 @@ export function exportRoutines(routines) {
       unit: r.unit || 'lb',
       days: r.days.map((d) => ({
         name: d.name,
+        weekday: d.weekday || null,
         ...(d.notes ? { notes: d.notes } : {}),
         exercises: d.exercises.map((ex) => {
           const { id, ...rest } = ex;

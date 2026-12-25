@@ -2,14 +2,14 @@
 
 A private, offline workout tracker that installs on your iPhone as an app (a PWA). You build your own routines, log every workout, and keep weeks of history. **All data stays on your phone.** No account, no server, no tracking.
 
-- **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix.
+- **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix. Each day can be tied to a day of the week, and the Home screen suggests **today's** workout.
 - **Three exercise formats**, mixed freely on any day:
   - **Strength**: a group of sets, each with **weight, reps and RPE**.
   - **Cardio · HIIT**: **high-intensity time, rest time, number of rounds**, with a built-in interval timer.
   - **Cardio · Endurance**: **target heart-rate zone and duration**, with a countdown timer.
 - **Equipment library**: rack/barbell, dumbbells, cable machine, pull-up bar, dip station, leg extension, leg curl, back extension, medicine ball, kettlebells, leg press, Smith machine, and more. Cardio covers the stationary bike, treadmill, rowing machine, elliptical, stair climber, air bike, ski erg, jump rope and outdoor.
 - **Workout logging**: your routine's targets are pre-filled, last time's numbers are shown, and a rest timer starts automatically when you tick off a set.
-- **History & progress**: workouts are grouped by week. Each exercise has a progress view with estimated 1RM (strength), rounds (HIIT) or minutes (endurance).
+- **History** has two tabs. **Routines** shows past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT) or minutes (endurance), your best, the change since you started, and a chart.
 - **JSON import/export** of routines, plus a **"Copy AI prompt"** button so any LLM can write routines for you.
 - **Full backup / restore** to a single JSON file.
 
@@ -35,9 +35,9 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 
 | Tab | What it does |
 | --- | --- |
-| **Routines** | Your routines, each with a **Start ‹next day›** button (it rotates through the days). Tap a routine to edit its days, or a day to edit its exercises. |
+| **🏠 Home** | All your routines, most recently modified first, with their days, weekdays and **last-modified date**. Each has a **Today: ‹day›** button when a day is scheduled for today, otherwise **Start ‹next day›** (it rotates through the days). Tap a routine to edit its days, or a day to edit its exercises and weekday. |
 | **Workout** | The workout in progress. Type weight/reps/RPE and tick ✓ for each set. HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. **Finish workout** saves it to history. |
-| **History** | Past workouts grouped by week. Tap one to view or edit it. **Progress ›** shows per-exercise trends. |
+| **History** | **Routines** tab: past workouts grouped by routine and week. Tap one to view or edit it. **Exercises** tab: every exercise ever logged, with its progression. Tap one for the full session-by-session table. |
 | **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
 
 Ways to add a routine: **New routine** (build it in the app), **Import** a JSON file, paste JSON, or **Load sample** to see an example.
@@ -60,6 +60,7 @@ Routines are imported and exported as JSON in this format (version 1). A complet
       "days": [                           // required, in order
         {
           "name": "Push",                 // required
+          "weekday": "Monday",            // day of the week (Monday…Sunday), or null for "any day"
           "notes": "Optional",            // optional
           "exercises": [ /* Exercise objects, in order */ ]
         }
@@ -84,11 +85,10 @@ Routines are imported and exported as JSON in this format (version 1). A complet
   ]
 }
 ```
-- Each object in `sets` is one round of that exercise. They are grouped under the exercise and can all be different (warm-ups, top sets, back-offs, pyramids).
+- `sets` is **always an array** with one object per set, even when every set is identical (3 × 10 @ 135 = three `{ "weight": 135, "reps": 10, "rpe": 8 }` objects). Each object is one round of that exercise. They are grouped under the exercise and can all be different (warm-ups, top sets, back-offs, pyramids).
 - `weight`: number in the routine's unit, or `null` for bodyweight / pick on the day.
 - `reps`: number.
 - `rpe`: Rate of Perceived Exertion, 1–10 (half steps like `7.5` allowed), or `null`.
-- Shorthand when all sets are identical: `"sets": 3, "reps": 10, "weight": 135, "rpe": 8`.
 - `restSeconds`, `notes`: optional.
 
 ### Exercise: Cardio · HIIT
@@ -123,6 +123,9 @@ Routines are imported and exported as JSON in this format (version 1). A complet
 | `barbell` (rack / barbell), `dumbbell`, `cable`, `pullup_bar`, `dip_station`, `leg_extension`, `leg_curl`, `back_extension`, `medicine_ball`, `kettlebell`, `leg_press`, `smith_machine`, `machine` (other), `ez_bar`, `trap_bar`, `resistance_band`, `bodyweight` | `stationary_bike`, `treadmill`, `rowing_machine`, `elliptical`, `stair_climber`, `assault_bike`, `ski_erg`, `jump_rope`, `outdoor` |
 
 Unknown equipment ids are still accepted and shown as text, so you're never blocked by the list.
+
+### Weekday
+`weekday` on each day is one of `"Monday"` … `"Sunday"` (3-letter forms like `"mon"` and any capitalization are accepted on import and normalized), or `null` if the day isn't tied to a weekday. Exports always include it.
 
 ### How lenient the importer is
 - Also accepts `{"routine": {...}}`, a bare routine object, or a bare array of routines.

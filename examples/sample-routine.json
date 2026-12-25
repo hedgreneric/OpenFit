@@ -9,6 +9,7 @@
       "days": [
         {
           "name": "Push",
+          "weekday": "Monday",
           "exercises": [
             {
               "type": "strength",
@@ -37,10 +38,23 @@
               "type": "strength",
               "name": "Dip",
               "equipment": "dip_station",
-              "sets": 3,
-              "reps": 10,
-              "weight": null,
-              "rpe": 8
+              "sets": [
+                {
+                  "weight": null,
+                  "reps": 10,
+                  "rpe": 8
+                },
+                {
+                  "weight": null,
+                  "reps": 10,
+                  "rpe": 8
+                },
+                {
+                  "weight": null,
+                  "reps": 10,
+                  "rpe": 8
+                }
+              ]
             },
             {
               "type": "strength",
@@ -63,43 +77,90 @@
         },
         {
           "name": "Pull",
+          "weekday": "Tuesday",
           "exercises": [
             {
               "type": "strength",
               "name": "Pull-up",
               "equipment": "pullup_bar",
-              "sets": 4,
-              "reps": 8,
-              "weight": null,
-              "rpe": 8
+              "sets": [
+                {
+                  "weight": null,
+                  "reps": 8,
+                  "rpe": 8
+                },
+                {
+                  "weight": null,
+                  "reps": 8,
+                  "rpe": 8
+                },
+                {
+                  "weight": null,
+                  "reps": 8,
+                  "rpe": 8
+                },
+                {
+                  "weight": null,
+                  "reps": 8,
+                  "rpe": 8
+                }
+              ]
             },
             {
               "type": "strength",
               "name": "Seated Cable Row",
               "equipment": "cable",
-              "sets": 3,
-              "reps": 10,
-              "weight": 120,
-              "rpe": 8
+              "sets": [
+                {
+                  "weight": 120,
+                  "reps": 10,
+                  "rpe": 8
+                },
+                {
+                  "weight": 120,
+                  "reps": 10,
+                  "rpe": 8
+                },
+                {
+                  "weight": 120,
+                  "reps": 10,
+                  "rpe": 8
+                }
+              ]
             },
             {
               "type": "strength",
               "name": "Back Extension",
               "equipment": "back_extension",
-              "sets": 3,
-              "reps": 15,
-              "weight": 25,
-              "rpe": 7
+              "sets": [
+                {
+                  "weight": 25,
+                  "reps": 15,
+                  "rpe": 7
+                },
+                {
+                  "weight": 25,
+                  "reps": 15,
+                  "rpe": 7
+                },
+                {
+                  "weight": 25,
+                  "reps": 15,
+                  "rpe": 7
+                }
+              ]
             }
           ]
         },
         {
           "name": "Legs",
+          "weekday": "Thursday",
           "exercises": [
             {
               "type": "strength",
               "name": "Back Squat",
               "equipment": "barbell",
+              "restSeconds": 180,
               "sets": [
                 {
                   "weight": 225,
@@ -122,33 +183,73 @@
               "type": "strength",
               "name": "Leg Extension",
               "equipment": "leg_extension",
-              "sets": 3,
-              "reps": 12,
-              "weight": 90,
-              "rpe": 9
+              "sets": [
+                {
+                  "weight": 90,
+                  "reps": 12,
+                  "rpe": 9
+                },
+                {
+                  "weight": 90,
+                  "reps": 12,
+                  "rpe": 9
+                },
+                {
+                  "weight": 90,
+                  "reps": 12,
+                  "rpe": 9
+                }
+              ]
             },
             {
               "type": "strength",
               "name": "Seated Leg Curl",
               "equipment": "leg_curl",
-              "sets": 3,
-              "reps": 12,
-              "weight": 80,
-              "rpe": 9
+              "sets": [
+                {
+                  "weight": 80,
+                  "reps": 12,
+                  "rpe": 9
+                },
+                {
+                  "weight": 80,
+                  "reps": 12,
+                  "rpe": 9
+                },
+                {
+                  "weight": 80,
+                  "reps": 12,
+                  "rpe": 9
+                }
+              ]
             },
             {
               "type": "strength",
               "name": "Kettlebell Swing",
               "equipment": "kettlebell",
-              "sets": 3,
-              "reps": 20,
-              "weight": 53,
-              "rpe": 7
+              "sets": [
+                {
+                  "weight": 53,
+                  "reps": 20,
+                  "rpe": 7
+                },
+                {
+                  "weight": 53,
+                  "reps": 20,
+                  "rpe": 7
+                },
+                {
+                  "weight": 53,
+                  "reps": 20,
+                  "rpe": 7
+                }
+              ]
             }
           ]
         },
         {
           "name": "Conditioning",
+          "weekday": "Saturday",
           "exercises": [
             {
               "type": "cardio",

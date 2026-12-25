@@ -1,6 +1,6 @@
 import { db, uid, requestPersistence } from './db.js';
 import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
-import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE } from './schema.js';
+import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
 import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtNum, todayISO, fmtDate, weekStart } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
 
@@ -133,10 +133,10 @@ function render() {
       html = viewWorkout(a);
       break;
     case 'history':
-      html = viewHistory();
+      html = viewHistory(a === 'exercises' ? 'exercises' : 'routines');
       break;
     case 'progress':
-      html = a ? viewProgressExercise(a) : viewProgress();
+      html = a ? viewProgressExercise(a) : viewHistory('exercises');
       break;
     case 'settings':
       html = viewSettings();
@@ -189,7 +189,14 @@ function typeBadge(ex) {
   return '<span class="badge endurance">Endurance</span>';
 }
 
+function todayWeekday() {
+  return WEEKDAYS[(new Date().getDay() + 6) % 7];
+}
+
+// Suggest the day scheduled for today; otherwise the next one in rotation.
 function nextDayFor(r) {
+  const today = r.days.find((d) => d.weekday === todayWeekday());
+  if (today) return today;
   const last = S.sessions.find((s) => s.routineId === r.id && s.finishedAt);
   if (!last) return r.days[0];
   const i = r.days.findIndex((d) => d.id === last.dayId);
@@ -197,6 +204,19 @@ function nextDayFor(r) {
 }
 
 // ------------------------------------------------------------- home
+
+function fmtEdited(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const days = Math.floor((Date.now() - d) / 864e5);
+  const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (days < 1 && new Date().toDateString() === d.toDateString()) return `today, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+  return date;
+}
+
+function weekdayTag(d) {
+  return d.weekday ? `<span class="wd">${d.weekday.slice(0, 3)}</span>` : '';
+}
 
 function viewHome() {
   const a = active();
@@ -210,15 +230,18 @@ function viewHome() {
         <div class="row"><button class="btn" data-act="new-routine">New routine</button><button class="btn ghost" data-act="load-sample">Load sample</button></div>
         <div class="row"><a class="btn ghost" href="#/settings">Import JSON / AI prompt</a></div>
       </div>` : ''}
-    ${S.routines.map((r) => {
+    ${[...S.routines].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
       const next = nextDayFor(r);
+      const isToday = next && next.weekday === todayWeekday();
       return `
       <div class="card">
         <a class="card-link" href="#/routine/${r.id}">
-          <div class="card-title">${esc(r.name)}</div>
-          <div class="muted">${r.days.length} day${r.days.length === 1 ? '' : 's'}${r.description ? ' · ' + esc(r.description) : ''}</div>
+          <div class="card-title">${esc(r.name)} <span class="chev">›</span></div>
+          ${r.description ? `<div class="muted">${esc(r.description)}</div>` : ''}
+          <div class="day-chips">${r.days.map((d) => `<span class="day-chip">${weekdayTag(d)}${esc(d.name)}</span>`).join('')}</div>
+          <div class="muted small">Last modified ${fmtEdited(r.updatedAt)}</div>
         </a>
-        ${next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">Start ${esc(next.name)}</button><a class="btn ghost" href="#/routine/${r.id}">Open</a></div>` : ''}
+        ${next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''}
       </div>`;
     }).join('')}
     ${S.routines.length ? `<div class="row"><button class="btn ghost" data-act="new-routine">+ New routine</button><a class="btn ghost" href="#/settings">Import</a></div>` : ''}
@@ -233,7 +256,7 @@ function viewRoutine(id) {
   if (!r) return notFound();
   scopes.routine = { obj: r, save: () => saveRoutine(r) };
   return `
-    <header class="top"><a href="#/" class="back">‹ Routines</a></header>
+    <header class="top"><a href="#/" class="back">‹ Home</a><span class="muted small">Modified ${fmtEdited(r.updatedAt)}</span></header>
     <div class="card">
       <label>Name<input data-bind="routine:name" value="${esc(r.name)}"></label>
       <label>Description<textarea data-bind="routine:description" rows="2">${esc(r.description)}</textarea></label>
@@ -249,7 +272,7 @@ function viewRoutine(id) {
     ${r.days.map((d, i) => `
       <div class="card">
         <a class="card-link" href="#/routine/${r.id}/day/${d.id}">
-          <div class="card-title">${esc(d.name)} <span class="chev">›</span></div>
+          <div class="card-title">${weekdayTag(d)}${esc(d.name)} <span class="chev">›</span></div>
           ${d.exercises.map((ex) => `<div class="line">${typeBadge(ex)} <b>${esc(ex.name)}</b> <span class="muted">${esc(exerciseSummary(ex, r.unit))}</span></div>`).join('') || '<div class="muted">No exercises</div>'}
         </a>
         <div class="row">
@@ -281,6 +304,12 @@ function viewDay(rid, did) {
     <header class="top"><a href="#/routine/${r.id}" class="back">‹ ${esc(r.name)}</a></header>
     <div class="card">
       <label>Day name<input data-bind="day:name" value="${esc(d.name)}"></label>
+      <label>Day of the week
+        <select data-bind="day:weekday">
+          <option value="" ${!d.weekday ? 'selected' : ''}>Any day</option>
+          ${WEEKDAYS.map((w) => `<option value="${w}" ${d.weekday === w ? 'selected' : ''}>${w}</option>`).join('')}
+        </select>
+      </label>
       <label>Notes<textarea data-bind="day:notes" rows="2">${esc(d.notes)}</textarea></label>
     </div>
     <div class="section-head"><h2>Exercises</h2><button class="btn small" data-act="ex-add" data-r="${r.id}" data-d="${d.id}">+ Exercise</button></div>
@@ -636,32 +665,64 @@ function sessionStats(s) {
   return { volume, sets, cardioMin: Math.round(cardioMin), mins };
 }
 
-function viewHistory() {
+function sessionRow(s) {
+  const st = sessionStats(s);
+  const bits = [];
+  if (st.sets) bits.push(`${st.sets} sets`);
+  if (st.volume) bits.push(`${Math.round(st.volume).toLocaleString()} ${unitOf(s)}`);
+  if (st.cardioMin) bits.push(`${st.cardioMin} min cardio`);
+  if (st.mins) bits.push(`${st.mins} min`);
+  return `<a class="hist-row" href="#/session/${s.id}">
+      <div><b>${esc(s.dayName)}</b> <span class="muted">· ${fmtDate(s.date)}</span></div>
+      <div class="muted small">${bits.join(' · ') || `${s.entries.length} exercise${s.entries.length === 1 ? '' : 's'}`}</div>
+      <span class="chev">›</span>
+    </a>`;
+}
+
+function historyTabs(tab) {
+  return `<div class="seg seg-links">
+    <a href="#/history" class="${tab === 'routines' ? 'on' : ''}">Routines</a>
+    <a href="#/history/exercises" class="${tab === 'exercises' ? 'on' : ''}">Exercises</a>
+  </div>`;
+}
+
+function viewHistory(tab = 'routines') {
   const list = S.sessions.filter((s) => s.id !== S.activeId);
-  if (!list.length) return `<header class="top"><h1>History</h1></header><div class="card empty"><p>No finished workouts yet.</p></div>`;
-  const weeks = new Map();
+  const head = `<header class="top"><h1>History</h1></header>${historyTabs(tab)}`;
+  if (!list.length) return `${head}<div class="card empty"><p>No finished workouts yet.</p></div>`;
+  return head + (tab === 'exercises' ? historyExercises(list) : historyRoutines(list));
+}
+
+// Past workouts grouped by routine, then by week of that routine.
+function historyRoutines(list) {
+  const groups = new Map();
   for (const s of list) {
-    const w = weekStart(s.date);
-    if (!weeks.has(w)) weeks.set(w, []);
-    weeks.get(w).push(s);
+    const key = s.routineId || 'name:' + s.routineName;
+    if (!groups.has(key)) groups.set(key, { key, name: routineById(s.routineId)?.name || s.routineName || 'Workout', sessions: [] });
+    groups.get(key).sessions.push(s); // S.sessions is newest-first
   }
-  return `
-    <header class="top"><h1>History</h1><a class="btn small ghost" href="#/progress">Progress ›</a></header>
-    ${[...weeks.entries()].map(([w, arr]) => `
-      <div class="section-head"><h2>Week of ${fmtDate(w, { month: 'short', day: 'numeric', year: 'numeric' })}</h2><span class="muted">${arr.length} workout${arr.length === 1 ? '' : 's'}</span></div>
-      ${arr.map((s) => {
-        const st = sessionStats(s);
-        const bits = [];
-        if (st.sets) bits.push(`${st.sets} sets`);
-        if (st.volume) bits.push(`${Math.round(st.volume).toLocaleString()} ${unitOf(s)} volume`);
-        if (st.cardioMin) bits.push(`${st.cardioMin} min cardio`);
-        if (st.mins) bits.push(`${st.mins} min total`);
-        return `<a class="card card-link" href="#/session/${s.id}">
-          <div class="card-title">${fmtDate(s.date)} · ${esc(s.dayName)} <span class="chev">›</span></div>
-          <div class="muted">${esc(s.routineName)}${bits.length ? ' · ' + bits.join(' · ') : ''}</div>
-        </a>`;
-      }).join('')}`).join('')}
-  `;
+  return [...groups.values()].map((g, gi) => {
+    const firstWeek = weekStart(g.sessions[g.sessions.length - 1].date);
+    const weeks = new Map();
+    for (const s of g.sessions) {
+      const w = weekStart(s.date);
+      if (!weeks.has(w)) weeks.set(w, []);
+      weeks.get(w).push(s);
+    }
+    const weekNo = (w) => Math.round((new Date(w) - new Date(firstWeek)) / (7 * 864e5)) + 1;
+    const oldest = g.sessions[g.sessions.length - 1].date;
+    const newest = g.sessions[0].date;
+    return `
+      <details class="card group" ${gi === 0 ? 'open' : ''}>
+        <summary>
+          <div class="card-title">${esc(g.name)}</div>
+          <div class="muted">${g.sessions.length} workout${g.sessions.length === 1 ? '' : 's'} · ${weeks.size} week${weeks.size === 1 ? '' : 's'} · ${fmtDate(oldest, { month: 'short', day: 'numeric' })}${oldest !== newest ? ' – ' + fmtDate(newest, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</div>
+        </summary>
+        ${[...weeks.entries()].map(([w, arr]) => `
+          <div class="week-head">Week ${weekNo(w)} <span class="muted">· ${fmtDate(w, { month: 'short', day: 'numeric' })}</span></div>
+          ${arr.map(sessionRow).join('')}`).join('')}
+      </details>`;
+  }).join('');
 }
 
 // ------------------------------------------------------------- progress
@@ -671,74 +732,123 @@ function e1rm(w, r) {
   return r === 1 ? w : w * (1 + r / 30); // Epley
 }
 
+// Every logged instance of an exercise (oldest first).
 function progressData(name) {
-  const key = name.toLowerCase();
+  const key = name.trim().toLowerCase();
   const rows = [];
   for (const s of [...S.sessions].reverse()) {
     if (s.id === S.activeId) continue;
     for (const e of s.entries) {
-      if (e.name.trim().toLowerCase() !== key) continue;
-      rows.push({ s, e });
+      if (e.name.trim().toLowerCase() === key) rows.push({ s, e });
     }
   }
   return rows;
 }
 
-function viewProgress() {
-  const names = new Map();
-  for (const s of S.sessions) {
-    if (s.id === S.activeId) continue;
-    for (const e of s.entries) {
-      const k = e.name.trim().toLowerCase();
-      if (!names.has(k)) names.set(k, { name: e.name.trim(), e, count: 0 });
-      names.get(k).count++;
-    }
+// One number per session to chart: est. 1RM (or max reps for bodyweight),
+// HIIT rounds completed, or endurance minutes.
+function exerciseSeries(rows) {
+  const first = rows[0].e;
+  if (first.type === 'strength') {
+    const data = rows.map(({ s, e }) => {
+      const sets = loggedSets(e);
+      const best = sets.reduce((b, x) => (e1rm(x.weight, x.reps) > e1rm(b?.weight, b?.reps) ? x : b), null);
+      return { s, e, sets, best, e1: best ? e1rm(best.weight, best.reps) : 0, vol: sets.reduce((v, x) => v + (x.weight || 0) * x.reps, 0), maxReps: Math.max(0, ...sets.map((x) => x.reps)) };
+    });
+    const anyWeight = data.some((d) => d.e1 > 0);
+    return { kind: 'strength', data, values: data.map((d) => (anyWeight ? d.e1 : d.maxReps)), metric: anyWeight ? 'Est. 1RM' : 'Max reps', unit: anyWeight ? unitOf(rows[rows.length - 1].s) : 'reps', anyWeight };
   }
-  const list = [...names.values()].sort((a, b) => b.count - a.count);
-  return `
-    <header class="top"><a href="#/history" class="back">‹ History</a><h1>Progress</h1></header>
-    ${list.length ? list.map((x) => `<a class="card card-link" href="#/progress/${encodeURIComponent(x.name)}"><div class="card-title">${typeBadge(x.e)} ${esc(x.name)} <span class="chev">›</span></div><div class="muted">${x.count} session${x.count === 1 ? '' : 's'}</div></a>`).join('') : '<div class="card empty"><p>Log some workouts to see progress.</p></div>'}
-  `;
+  if (first.cardioType === 'hiit') {
+    return { kind: 'hiit', data: rows, values: rows.map(({ e }) => e.roundsCompleted ?? 0), metric: 'Rounds', unit: 'rounds' };
+  }
+  return { kind: 'endurance', data: rows, values: rows.map(({ e }) => e.durationMinutes ?? 0), metric: 'Minutes', unit: 'min' };
 }
 
-function sparkline(values) {
+function trend(values) {
+  const v = values.filter((x) => x > 0);
+  if (v.length < 2) return '';
+  const d = Math.round(v[v.length - 1] - v[0]);
+  if (d === 0) return '<span class="trend flat">±0</span>';
+  return `<span class="trend ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ '}${d}</span>`;
+}
+
+// Every exercise ever done, one card each, with its progression.
+function historyExercises(list) {
+  const names = new Map();
+  for (const s of list) {
+    for (const e of s.entries) {
+      const k = e.name.trim().toLowerCase();
+      if (!names.has(k)) names.set(k, { name: e.name.trim(), e, last: s.date });
+    }
+  }
+  const sections = [
+    ['strength', 'Strength'],
+    ['hiit', 'Cardio · HIIT'],
+    ['endurance', 'Cardio · Endurance'],
+  ];
+  return sections.map(([kind, title]) => {
+    const items = [...names.values()].filter((x) => (x.e.type === 'strength' ? 'strength' : x.e.cardioType) === kind);
+    if (!items.length) return '';
+    return `<div class="section-head"><h2>${title}</h2><span class="muted">${items.length}</span></div>
+      ${items.map((x) => {
+        const rows = progressData(x.name);
+        const ser = exerciseSeries(rows);
+        const latest = ser.values[ser.values.length - 1];
+        const best = Math.max(0, ...ser.values);
+        return `<a class="card card-link ex-card" href="#/progress/${encodeURIComponent(x.name)}">
+          <div class="card-title">${esc(x.name)} <span class="chev">›</span></div>
+          <div class="muted">${esc(equipmentName(x.e.equipment))} · ${rows.length} session${rows.length === 1 ? '' : 's'} · last ${fmtDate(x.last, { month: 'short', day: 'numeric' })}</div>
+          <div class="ex-stats">
+            <div><span class="muted small">${ser.metric}</span><b>${latest ? Math.round(latest) : '–'}</b>${latest ? ` <span class="muted small">${ser.unit}</span>` : ''}</div>
+            <div><span class="muted small">Best</span><b>${best ? Math.round(best) : '–'}</b></div>
+            <div><span class="muted small">Change</span>${trend(ser.values) || '<b>–</b>'}</div>
+          </div>
+          ${sparkline(ser.values, true)}
+        </a>`;
+      }).join('')}`;
+  }).join('');
+}
+
+function sparkline(values, small = false) {
   const pts = values.filter((v) => v > 0);
   if (pts.length < 2) return '';
-  const W = 320, H = 80, pad = 6;
+  const W = 320, H = small ? 44 : 80, pad = 5;
   const min = Math.min(...pts), max = Math.max(...pts);
   const span = max - min || 1;
   const xy = pts.map((v, i) => [pad + (i * (W - 2 * pad)) / (pts.length - 1), H - pad - ((v - min) / span) * (H - 2 * pad)]);
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${xy.map((p) => p.join(',')).join(' ')}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>${xy.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="currentColor"/>`).join('')}</svg>`;
+  return `<svg class="spark${small ? ' small' : ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${xy.map((p) => p.join(',')).join(' ')}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 function viewProgressExercise(name) {
   const rows = progressData(name);
   if (!rows.length) return notFound();
   const first = rows[0].e;
-  let table, chart;
-  if (first.type === 'strength') {
-    const data = rows.map(({ s, e }) => {
-      const sets = loggedSets(e);
-      const best = sets.reduce((b, x) => (e1rm(x.weight, x.reps) > e1rm(b?.weight, b?.reps) ? x : b), null);
-      return { s, best, e1: best ? e1rm(best.weight, best.reps) : 0, vol: sets.reduce((v, x) => v + (x.weight || 0) * x.reps, 0), maxReps: Math.max(0, ...sets.map((x) => x.reps)) };
-    });
-    const anyWeight = data.some((d) => d.e1 > 0);
-    chart = sparkline(anyWeight ? data.map((d) => d.e1) : data.map((d) => d.maxReps));
-    table = `<table class="sets mini-table"><tr><th>Date</th><th>Best set</th><th>${anyWeight ? 'Est. 1RM' : 'Max reps'}</th><th>Volume</th></tr>
-      ${data.slice().reverse().map((d) => `<tr><td>${fmtDate(d.s.date, { month: 'short', day: 'numeric' })}</td><td>${d.best ? `${d.best.weight != null ? fmtNum(d.best.weight) : 'BW'}×${d.best.reps}${d.best.rpe != null ? ' @' + fmtNum(d.best.rpe) : ''}` : '–'}</td><td>${anyWeight ? (d.e1 ? Math.round(d.e1) : '–') : d.maxReps}</td><td>${Math.round(d.vol)}</td></tr>`).join('')}</table>
-      <p class="hint">${anyWeight ? 'Chart: estimated 1-rep max (Epley) per session.' : 'Chart: max reps per session.'}</p>`;
-  } else if (first.cardioType === 'hiit') {
-    chart = sparkline(rows.map(({ e }) => e.roundsCompleted ?? 0));
+  const ser = exerciseSeries(rows);
+  const day = (s) => fmtDate(s.date, { month: 'short', day: 'numeric', year: '2-digit' });
+  let table;
+  if (ser.kind === 'strength') {
+    table = `<table class="sets mini-table"><tr><th>Date</th><th>Sets (weight×reps@RPE)</th><th>${ser.anyWeight ? 'e1RM' : 'Max'}</th><th>Vol.</th></tr>
+      ${ser.data.slice().reverse().map((d) => `<tr>
+        <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
+        <td class="small">${d.sets.map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ') || '–'}</td>
+        <td>${ser.anyWeight ? (d.e1 ? Math.round(d.e1) : '–') : d.maxReps}</td>
+        <td>${Math.round(d.vol)}</td></tr>`).join('')}</table>
+      <p class="hint">${ser.anyWeight ? 'Chart: estimated 1-rep max (Epley) per session.' : 'Chart: max reps per session.'}</p>`;
+  } else if (ser.kind === 'hiit') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Rounds</th><th>Work/Rest</th><th>Avg HR</th></tr>
-      ${rows.slice().reverse().map(({ s, e }) => `<tr><td>${fmtDate(s.date, { month: 'short', day: 'numeric' })}</td><td>${e.roundsCompleted ?? '–'}/${e.target.rounds}</td><td>${e.target.workSeconds}s/${e.target.restSeconds}s</td><td>${e.avgHR ?? '–'}</td></tr>`).join('')}</table>`;
+      ${rows.slice().reverse().map(({ s, e }) => `<tr><td><a href="#/session/${s.id}">${day(s)}</a></td><td>${e.roundsCompleted ?? '–'}/${e.target.rounds}</td><td>${e.target.workSeconds}s/${e.target.restSeconds}s</td><td>${e.avgHR ?? '–'}</td></tr>`).join('')}</table>`;
   } else {
-    chart = sparkline(rows.map(({ e }) => e.durationMinutes ?? 0));
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Min</th><th>Zone</th><th>Avg HR</th><th>Dist.</th></tr>
-      ${rows.slice().reverse().map(({ s, e }) => `<tr><td>${fmtDate(s.date, { month: 'short', day: 'numeric' })}</td><td>${e.durationMinutes ?? '–'}</td><td>Z${e.target.hrZone}</td><td>${e.avgHR ?? '–'}</td><td>${esc(e.distance ?? '–')}</td></tr>`).join('')}</table>`;
+      ${rows.slice().reverse().map(({ s, e }) => `<tr><td><a href="#/session/${s.id}">${day(s)}</a></td><td>${e.durationMinutes ?? '–'}</td><td>Z${e.target.hrZone}</td><td>${e.avgHR ?? '–'}</td><td>${esc(e.distance ?? '–')}</td></tr>`).join('')}</table>`;
   }
   return `
-    <header class="top"><a href="#/progress" class="back">‹ Progress</a></header>
-    <div class="card"><div class="card-title">${typeBadge(first)} ${esc(name)}</div>${chart}${table}</div>`;
+    <header class="top"><a href="#/history/exercises" class="back">‹ Exercises</a></header>
+    <div class="card">
+      <div class="card-title">${typeBadge(first)} ${esc(name)}</div>
+      <div class="muted">${esc(equipmentName(first.equipment))} · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${ser.metric} ${trend(ser.values)}</div>
+      ${sparkline(ser.values)}
+      ${table}
+    </div>`;
 }
 
 // ------------------------------------------------------------- settings
@@ -840,7 +950,7 @@ async function restoreBackup(text) {
 const actions = {
   async 'new-routine'() {
     const now = new Date().toISOString();
-    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', days: [{ id: uid(), name: 'Day 1', notes: '', exercises: [] }], createdAt: now, updatedAt: now };
+    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', days: [{ id: uid(), name: 'Day 1', weekday: null, notes: '', exercises: [] }], createdAt: now, updatedAt: now };
     S.routines.push(r);
     await saveRoutine(r, true);
     go('routine/' + r.id);
@@ -854,7 +964,7 @@ const actions = {
   // days
   async 'add-day'(b) {
     const r = routineById(b.dataset.r);
-    const d = { id: uid(), name: `Day ${r.days.length + 1}`, notes: '', exercises: [] };
+    const d = { id: uid(), name: `Day ${r.days.length + 1}`, weekday: null, notes: '', exercises: [] };
     r.days.push(d);
     await saveRoutine(r, true);
     go(`routine/${r.id}/day/${d.id}`);
