@@ -192,3 +192,6 @@ details.group[open] > summary::after { transform: rotate(90deg); }
 .trend.flat { color: var(--muted); }
 .spark.small { height: 44px; margin: 8px 0 0; }
 table.mini-table a { color: var(--accent); text-decoration: none; }
+
+/* suggestions in the workout log read as faint, italic hints */
+table.sets.log input::placeholder { font-style: italic; color: #6c7385; }

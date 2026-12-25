@@ -8,7 +8,7 @@ A private, offline workout tracker that installs on your iPhone as an app (a PWA
   - **Cardio · HIIT**: **high-intensity time, rest time, number of rounds**, with a built-in interval timer.
   - **Cardio · Endurance**: **target heart-rate zone and duration**, with a countdown timer.
 - **Equipment library**: rack/barbell, dumbbells, cable machine, pull-up bar, dip station, leg extension, leg curl, back extension, medicine ball, kettlebells, leg press, Smith machine, and more. Cardio covers the stationary bike, treadmill, rowing machine, elliptical, stair climber, air bike, ski erg, jump rope and outdoor.
-- **Workout logging**: your routine's targets are pre-filled, last time's numbers are shown, and a rest timer starts automatically when you tick off a set.
+- **Workout logging**: every set's weight, reps and RPE are editable each workout. Suggestions show faintly (weight from your history, reps/RPE from your routine). Type to override, tick ✓ to log; a blank field takes the suggestion. **Only ticked sets are saved to history.** A rest timer starts when you tick off a set.
 - **History** has two tabs. **Routines** shows past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT) or minutes (endurance), your best, the change since you started, and a chart.
 - **JSON import/export** of routines, plus a **"Copy AI prompt"** button so any LLM can write routines for you.
 - **Full backup / restore** to a single JSON file.
@@ -36,9 +36,24 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 | Tab | What it does |
 | --- | --- |
 | **🏠 Home** | All your routines, most recently modified first, with their days, weekdays and **last-modified date**. Each has a **Today: ‹day›** button when a day is scheduled for today, otherwise **Start ‹next day›** (it rotates through the days). Tap a routine to edit its days, or a day to edit its exercises and weekday. |
-| **Workout** | The workout in progress. Type weight/reps/RPE and tick ✓ for each set. HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. **Finish workout** saves it to history. |
+| **Workout** | The workout in progress. See [Logging a workout](#logging-a-workout). HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. |
 | **History** | **Routines** tab: past workouts grouped by routine and week. Tap one to view or edit it. **Exercises** tab: every exercise ever logged, with its progression. Tap one for the full session-by-session table. |
 | **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
+
+### Logging a workout
+
+Each set has empty **weight / reps / RPE** boxes showing faint, italic **suggestions**:
+
+| Field | Suggestion comes from |
+| --- | --- |
+| Weight | What you actually lifted for that set the last time you completed this exercise. If you've never done it, the routine's target weight. |
+| Reps, RPE | The routine's targets. If the routine has none, what you did last time. |
+
+- **Type a value** to override the suggestion for that set.
+- **Tick ✓** when the set is done. Any field you left blank takes the suggestion, so if you did exactly what was suggested, just tick.
+- **Unticked sets are not saved.** When you tap **Finish workout**, sets without ✓ (and cardio not marked **Done**) are dropped, and you're told how many. A workout with nothing ticked isn't saved at all.
+- Ticked sets feed **History → Exercises** (your progression per exercise) and next workout's suggestions. They also feed the "Last (date): …" line shown on each exercise.
+- Cardio works the same way: tick **Done** and a blank *Rounds done* / *Minutes* takes the target.
 
 Ways to add a routine: **New routine** (build it in the app), **Import** a JSON file, paste JSON, or **Load sample** to see an example.
 

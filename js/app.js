@@ -444,7 +444,7 @@ function lastPerformance(name, type, excludeId) {
   const key = name.trim().toLowerCase();
   for (const s of S.sessions) {
     if (s.id === excludeId || !s.finishedAt) continue;
-    const e = s.entries.find((x) => x.name.trim().toLowerCase() === key && x.type === type);
+    const e = s.entries.find((x) => x.name.trim().toLowerCase() === key && x.type === type && entryLogged(x));
     if (e) return { session: s, entry: e };
   }
   return null;
@@ -453,18 +453,27 @@ function lastPerformance(name, type, excludeId) {
 function entryFromExercise(ex, excludeId) {
   const base = { id: uid(), exerciseId: ex.id, type: ex.type, name: ex.name, equipment: ex.equipment, notes: ex.notes || '' };
   if (ex.type === 'strength') {
+    // Suggestions (shown faintly, used if you tick a set without typing):
+    // weight comes from what you actually lifted for that set last time,
+    // reps/RPE from the routine's plan; each falls back to the other source.
     const last = lastPerformance(ex.name, 'strength', excludeId);
+    const lastSets = last ? loggedSets(last.entry) : [];
     return {
       ...base,
       restSeconds: ex.restSeconds ?? null,
       sets: ex.sets.map((t, i) => {
-        const prev = last && last.entry.sets[i];
+        const prev = lastSets[i] || lastSets[lastSets.length - 1] || null;
         return {
-          weight: t.weight ?? (prev ? prev.weight : null),
-          reps: t.reps ?? null,
+          weight: null,
+          reps: null,
           rpe: null,
           done: false,
           target: { weight: t.weight ?? null, reps: t.reps ?? null, rpe: t.rpe ?? null },
+          suggest: {
+            weight: prev?.weight ?? t.weight ?? null,
+            reps: t.reps ?? prev?.reps ?? null,
+            rpe: t.rpe ?? prev?.rpe ?? null,
+          },
         };
       }),
     };
@@ -503,16 +512,35 @@ async function startWorkout(routineId, dayId) {
   go('workout');
 }
 
+// Only completed work is saved: unticked sets and cardio not marked done
+// are dropped. A workout with nothing completed isn't saved at all.
 async function finishWorkout(navigate = true) {
   const s = active();
   if (!s) return;
+  for (const e of s.entries) if (e.type === 'strength') e.sets = e.sets.filter((x) => x.done);
+  s.entries = s.entries.filter(entryLogged);
+  await setActive(null);
+  if (!s.entries.length) {
+    S.sessions = S.sessions.filter((x) => x.id !== s.id);
+    await db.del('sessions', s.id);
+    if (navigate) {
+      toast('Nothing was marked complete — workout not saved');
+      go('');
+    }
+    return;
+  }
   s.finishedAt = new Date().toISOString();
   await saveSession(s, true);
-  await setActive(null);
   if (navigate) {
     toast('Workout saved 💪');
     go('session/' + s.id);
   }
+}
+
+function pendingCount(s) {
+  let n = 0;
+  for (const e of s.entries) n += e.type === 'strength' ? e.sets.filter((x) => !x.done).length : e.done ? 0 : 1;
+  return n;
 }
 
 function viewWorkout(id) {
@@ -550,12 +578,18 @@ function viewWorkout(id) {
   `;
 }
 
-// Sets that count as performed: the ticked ones, or — if nothing was ticked
-// (you just typed numbers in) — every set with reps filled in.
+// Only sets ticked ✓ count as performed (history, last time, progress).
 function loggedSets(e) {
-  const withReps = e.sets.filter((x) => x.reps);
-  const ticked = withReps.filter((x) => x.done);
-  return ticked.length ? ticked : withReps;
+  return e.sets.filter((x) => x.done && x.reps != null);
+}
+
+function entryLogged(e) {
+  return e.type === 'strength' ? loggedSets(e).length > 0 : !!e.done;
+}
+
+const BODYWEIGHT_EQUIPMENT = ['bodyweight', 'pullup_bar', 'dip_station'];
+function suggestOf(x) {
+  return x.suggest || x.target || {};
 }
 
 function entryDone(e) {
@@ -592,16 +626,20 @@ function entryCard(s, e, i, u) {
         ${head}
         <table class="sets edit log">
           <tr><th>#</th><th>${u}</th><th>Reps</th><th>RPE</th><th>✓</th></tr>
-          ${e.sets.map((x, k) => `
+          ${e.sets.map((x, k) => {
+            const sg = suggestOf(x);
+            const bw = BODYWEIGHT_EQUIPMENT.includes(e.equipment) ? 'BW' : '–';
+            return `
             <tr class="${x.done ? 'done' : ''}">
               <td>${k + 1}</td>
-              <td><input data-bind="${p}.sets.${k}.weight" data-num inputmode="decimal" value="${x.weight ?? ''}" placeholder="${x.target && x.target.weight != null ? fmtNum(x.target.weight) : 'BW'}"></td>
-              <td><input data-bind="${p}.sets.${k}.reps" data-num inputmode="numeric" value="${x.reps ?? ''}" placeholder="${x.target?.reps ?? ''}"></td>
-              <td><input data-bind="${p}.sets.${k}.rpe" data-num inputmode="decimal" value="${x.rpe ?? ''}" placeholder="${x.target?.rpe != null ? fmtNum(x.target.rpe) : '–'}"></td>
+              <td><input data-bind="${p}.sets.${k}.weight" data-num inputmode="decimal" value="${x.weight ?? ''}" placeholder="${sg.weight != null ? fmtNum(sg.weight) : bw}"></td>
+              <td><input data-bind="${p}.sets.${k}.reps" data-num inputmode="numeric" value="${x.reps ?? ''}" placeholder="${sg.reps ?? '–'}"></td>
+              <td><input data-bind="${p}.sets.${k}.rpe" data-num inputmode="decimal" value="${x.rpe ?? ''}" placeholder="${sg.rpe != null ? fmtNum(sg.rpe) : '–'}"></td>
               <td><input type="checkbox" class="check" data-act-change="set-done" data-i="${i}" data-k="${k}" data-bind="${p}.sets.${k}.done" ${x.done ? 'checked' : ''}></td>
-            </tr>`).join('')}
+            </tr>`;
+          }).join('')}
         </table>
-        ${e.sets.some((x) => x.target && (x.target.rpe != null)) ? '<p class="hint">Grey values are the targets from your routine.</p>' : ''}
+        <p class="hint">Faint numbers are suggestions (weight from your history, reps/RPE from your routine). Type to override. Tick ✓ to log the set; blank fields take the suggestion. Unticked sets aren't saved.</p>
         <div class="row">
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
@@ -619,7 +657,7 @@ function entryCard(s, e, i, u) {
         <div class="grid3">
           <label>Rounds done<input data-bind="${p}.roundsCompleted" data-num inputmode="numeric" value="${e.roundsCompleted ?? ''}" placeholder="${t.rounds}"></label>
           <label>Avg HR<input data-bind="${p}.avgHR" data-num inputmode="numeric" value="${e.avgHR ?? ''}" placeholder="bpm"></label>
-          <label class="check-label">Done<input type="checkbox" class="check" data-bind="${p}.done" data-rerender ${e.done ? 'checked' : ''}></label>
+          <label class="check-label">Done<input type="checkbox" class="check" data-bind="${p}.done" data-act-change="cardio-done" data-i="${i}" ${e.done ? 'checked' : ''}></label>
         </div>
       </div>`;
   }
@@ -634,7 +672,7 @@ function entryCard(s, e, i, u) {
         <label>Avg HR<input data-bind="${p}.avgHR" data-num inputmode="numeric" value="${e.avgHR ?? ''}" placeholder="bpm"></label>
         <label>Distance<input data-bind="${p}.distance" value="${esc(e.distance ?? '')}" placeholder="e.g. 5 km"></label>
       </div>
-      <label class="check-label row-check">Done<input type="checkbox" class="check" data-bind="${p}.done" data-rerender ${e.done ? 'checked' : ''}></label>
+      <label class="check-label row-check">Done<input type="checkbox" class="check" data-bind="${p}.done" data-act-change="cardio-done" data-i="${i}" ${e.done ? 'checked' : ''}></label>
     </div>`;
 }
 
@@ -739,7 +777,7 @@ function progressData(name) {
   for (const s of [...S.sessions].reverse()) {
     if (s.id === S.activeId) continue;
     for (const e of s.entries) {
-      if (e.name.trim().toLowerCase() === key) rows.push({ s, e });
+      if (e.name.trim().toLowerCase() === key && entryLogged(e)) rows.push({ s, e });
     }
   }
   return rows;
@@ -777,6 +815,7 @@ function historyExercises(list) {
   const names = new Map();
   for (const s of list) {
     for (const e of s.entries) {
+      if (!entryLogged(e)) continue;
       const k = e.name.trim().toLowerCase();
       if (!names.has(k)) names.set(k, { name: e.name.trim(), e, last: s.date });
     }
@@ -1099,7 +1138,12 @@ const actions = {
     const s = currentSessionFromRoute();
     const e = s.entries[+b.dataset.i];
     const last = e.sets[e.sets.length - 1];
-    e.sets.push({ weight: last ? last.weight : null, reps: last ? last.reps : null, rpe: null, done: false, target: last ? { ...last.target } : { weight: null, reps: null, rpe: null } });
+    const ls = last ? suggestOf(last) : {};
+    e.sets.push({
+      weight: null, reps: null, rpe: null, done: false,
+      target: last ? { ...last.target } : { weight: null, reps: null, rpe: null },
+      suggest: last ? { weight: last.weight ?? ls.weight ?? null, reps: last.reps ?? ls.reps ?? null, rpe: last.rpe ?? ls.rpe ?? null } : { weight: null, reps: null, rpe: null },
+    });
     saveSession(s, true);
     render();
   },
@@ -1145,8 +1189,13 @@ const actions = {
   },
   'w-finish'() {
     const s = active();
-    const open = s.entries.filter((e) => !entryDone(e)).length;
-    if (open && !confirm(`${open} exercise${open === 1 ? ' is' : 's are'} not marked done. Finish anyway?`)) return;
+    const done = s.entries.some(entryLogged);
+    if (!done) {
+      if (!confirm('Nothing is marked complete (✓), so nothing will be saved. End this workout?')) return;
+    } else {
+      const n = pendingCount(s);
+      if (n && !confirm(`${n} set${n === 1 ? '' : 's'}/exercise${n === 1 ? '' : 's'} not marked complete won't be saved to history. Finish workout?`)) return;
+    }
     finishWorkout();
   },
   async 'w-discard'(b) {
@@ -1232,29 +1281,48 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// Ticking a set: mark the row, and auto-start the rest timer.
+// Ticking a set: blank fields take the suggestion, mark the row, start rest.
 document.addEventListener('change', (e) => {
   const c = e.target.closest('[data-act-change="set-done"]');
   if (!c) return;
-  const tr = c.closest('tr');
-  tr.classList.toggle('done', c.checked);
   const s = currentSessionFromRoute();
   const entry = s && s.entries[+c.dataset.i];
   if (!entry) return;
   const set = entry.sets[+c.dataset.k];
+  const row = c.closest('tr');
   if (c.checked) {
-    // If the fields were left blank, log the targets.
-    if (set.reps == null && set.target?.reps != null) set.reps = set.target.reps;
-    if (set.weight == null && set.target?.weight != null) set.weight = set.target.weight;
-    saveSession(s);
-    const row = c.closest('tr');
-    row.querySelector('[data-bind$=".reps"]').value = set.reps ?? '';
-    row.querySelector('[data-bind$=".weight"]').value = set.weight ?? '';
+    const sg = suggestOf(set);
+    for (const f of ['weight', 'reps', 'rpe']) if (set[f] == null && sg[f] != null) set[f] = sg[f];
+    if (set.reps == null) {
+      set.done = false;
+      c.checked = false;
+      toast('Enter reps before ticking this set');
+      saveSession(s);
+      return;
+    }
+    for (const f of ['weight', 'reps', 'rpe']) row.querySelector(`[data-bind$=".${f}"]`).value = set[f] ?? '';
   }
+  saveSession(s);
+  row.classList.toggle('done', c.checked);
   c.closest('.entry').classList.toggle('done', entryDone(entry));
   if (c.checked && entry.restSeconds && s.id === S.activeId && !entry.sets.every((x) => x.done)) {
     startTimer({ title: entry.name, phases: [{ name: 'Rest', secs: entry.restSeconds, kind: 'rest' }], mini: true });
   }
+});
+
+// Marking cardio done: blank fields take the target.
+document.addEventListener('change', (e) => {
+  const c = e.target.closest('[data-act-change="cardio-done"]');
+  if (!c) return;
+  const s = currentSessionFromRoute();
+  const entry = s && s.entries[+c.dataset.i];
+  if (!entry) return;
+  if (c.checked) {
+    if (entry.cardioType === 'hiit' && entry.roundsCompleted == null) entry.roundsCompleted = entry.target.rounds;
+    if (entry.cardioType === 'endurance' && entry.durationMinutes == null) entry.durationMinutes = entry.target.durationMinutes;
+  }
+  saveSession(s);
+  render();
 });
 
 document.addEventListener('change', async (e) => {
