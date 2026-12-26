@@ -31,6 +31,16 @@ async function load() {
   S.activeRoutineId = await db.getMeta('activeRoutineId', null);
   if (S.activeRoutineId && !routineById(S.activeRoutineId)) S.activeRoutineId = null;
   if (S.activeId && !sessionById(S.activeId)) S.activeId = null;
+  // A workout left "in progress" from a previous day was abandoned (app
+  // closed, phone locked, etc.), not paused — close it out automatically
+  // so it never sits there blocking today's workout from starting.
+  if (S.activeId) {
+    const s = sessionById(S.activeId);
+    if (s && s.date !== todayISO()) {
+      await setActive(null);
+      await finalizeSession(s);
+    }
+  }
   sortData();
 }
 
@@ -595,9 +605,14 @@ function entryFromExercise(ex, excludeId) {
 
 async function startWorkout(routineId, dayId) {
   if (S.activeId) {
-    const a = active();
-    if (!confirm(`You already have "${a.dayName || 'a workout'}" in progress. Finish it and start this one?`)) return;
-    await finishWorkout(false);
+    // Another workout is already active — close it out (same as tapping
+    // Finish) and start the new one right away, no confirmation needed.
+    const prev = active();
+    await setActive(null);
+    if (prev) {
+      const saved = await finalizeSession(prev);
+      if (saved) toast(`Finished "${prev.dayName || 'previous workout'}" automatically`);
+    }
   }
   const r = routineById(routineId);
   const d = r ? r.days.find((x) => x.id === dayId) : null;
@@ -623,33 +638,37 @@ async function startWorkout(routineId, dayId) {
 
 // Only completed work is saved: unticked sets and cardio not marked done
 // are dropped. A workout with nothing completed isn't saved at all.
-async function finishWorkout(navigate = true) {
-  const s = active();
-  if (!s) return;
+// Returns true if the session was saved to history, false if it was discarded
+// for having nothing logged. Does not touch S.activeId or navigate — callers
+// (the explicit Finish action, auto-closing an abandoned workout, etc.)
+// handle that themselves.
+async function finalizeSession(s) {
   for (const e of s.entries) if (hasSets(e)) e.sets = e.sets.filter((x) => x.done);
   s.entries = s.entries.filter(entryLogged);
-  await setActive(null);
   if (!s.entries.length) {
     S.sessions = S.sessions.filter((x) => x.id !== s.id);
     await db.del('sessions', s.id);
-    if (navigate) {
-      toast('Nothing was marked complete — workout not saved');
-      go('');
-    }
-    return;
+    return false;
   }
   s.finishedAt = new Date().toISOString();
   await saveSession(s, true);
-  if (navigate) {
-    toast('Workout saved 💪');
-    go('session/' + s.id);
-  }
+  return true;
 }
 
-function pendingCount(s) {
-  let n = 0;
-  for (const e of s.entries) n += hasSets(e) ? e.sets.filter((x) => !x.done).length : e.done ? 0 : 1;
-  return n;
+async function finishWorkout(navigate = true) {
+  const s = active();
+  if (!s) return;
+  await setActive(null);
+  const saved = await finalizeSession(s);
+  if (navigate) {
+    if (saved) {
+      toast('Workout saved 💪');
+      go('session/' + s.id);
+    } else {
+      toast('Nothing was marked complete — workout not saved');
+      go('');
+    }
+  }
 }
 
 function viewWorkout(id) {
@@ -1137,7 +1156,6 @@ async function restoreBackup(text) {
     if (data && (data.format === 'openfit-routine' || data.routines)) return importRoutinesFromText(text);
     return alert('This is not an OpenFit backup file.');
   }
-  if (!confirm(`Restore ${data.routines?.length || 0} routines and ${data.sessions?.length || 0} workouts? Items with the same id will be overwritten; everything else is kept.`)) return;
   for (const r of data.routines || []) await db.put('routines', r);
   for (const s of data.sessions || []) await db.put('sessions', s);
   if (data.settings) await db.setMeta('settings', { ...S.settings, ...data.settings });
@@ -1186,7 +1204,6 @@ const actions = {
   'day-del'(b) {
     const r = routineById(b.dataset.r);
     const d = r.days[+b.dataset.i];
-    if (!confirm(`Delete "${d.name}"?`)) return;
     r.days.splice(+b.dataset.i, 1);
     saveRoutine(r, true);
     render();
@@ -1210,8 +1227,6 @@ const actions = {
   },
   async 'routine-activate'(b) {
     const r = routineById(b.dataset.r);
-    const cur = routineById(S.activeRoutineId);
-    if (cur && cur !== r && !confirm(`"${cur.name}" is your current routine. Stop it and start "${r.name}"? History from both is kept.`)) return;
     r.cycleStart = todayISO();
     await db.put('routines', clone(r)); // starting isn't an edit: "last modified" stays
     S.activeRoutineId = r.id;
@@ -1222,7 +1237,6 @@ const actions = {
   },
   async 'routine-reset'(b) {
     const r = routineById(b.dataset.r);
-    if (!confirm(`Restart the week count for "${r.name}"? Week 1 begins today. Your workout history is kept.`)) return;
     r.cycleStart = todayISO();
     await db.put('routines', clone(r));
     toast('Week count restarted');
@@ -1230,20 +1244,20 @@ const actions = {
   },
   async 'routine-end'(b) {
     const r = routineById(b.dataset.r);
-    if (!confirm(`End "${r.name}" as your current routine? You can start it again any time. History is kept.`)) return;
     S.activeRoutineId = null;
     await db.setMeta('activeRoutineId', null);
+    toast(`Ended "${r.name}" as current routine`);
     render();
   },
   async 'routine-del'(b) {
     const r = routineById(b.dataset.r);
-    if (!confirm(`Delete routine "${r.name}"? Logged workouts are kept.`)) return;
     S.routines = S.routines.filter((x) => x !== r);
     await db.del('routines', r.id);
     if (isActiveRoutine(r)) {
       S.activeRoutineId = null;
       await db.setMeta('activeRoutineId', null);
     }
+    toast(`Deleted "${r.name}"`);
     go('');
   },
 
@@ -1273,7 +1287,6 @@ const actions = {
   'ex-del'(b) {
     const r = routineById(b.dataset.r);
     const list = r.days.find((x) => x.id === b.dataset.d).exercises;
-    if (!confirm(`Remove "${list[+b.dataset.i].name}"?`)) return;
     list.splice(+b.dataset.i, 1);
     saveRoutine(r, true);
     render();
@@ -1323,7 +1336,6 @@ const actions = {
   'w-del'(b) {
     const s = currentSessionFromRoute();
     const e = s.entries[+b.dataset.i];
-    if (!confirm(`Remove "${e.name}" from this workout?`)) return;
     s.entries.splice(+b.dataset.i, 1);
     saveSession(s, true);
     render();
@@ -1406,27 +1418,19 @@ const actions = {
     });
   },
   'w-finish'() {
-    const s = active();
-    const done = s.entries.some(entryLogged);
-    if (!done) {
-      if (!confirm('Nothing is marked complete (✓), so nothing will be saved. End this workout?')) return;
-    } else {
-      const n = pendingCount(s);
-      if (n && !confirm(`${n} set${n === 1 ? '' : 's'}/exercise${n === 1 ? '' : 's'} not marked complete won't be saved to history. Finish workout?`)) return;
-    }
     finishWorkout();
   },
   async 'w-discard'(b) {
-    if (!confirm('Discard this workout? Nothing from it will be saved.')) return;
     S.sessions = S.sessions.filter((x) => x.id !== b.dataset.s);
     await db.del('sessions', b.dataset.s);
     await setActive(null);
+    toast('Workout discarded');
     go('');
   },
   async 'w-delete'(b) {
-    if (!confirm('Delete this workout from history?')) return;
     S.sessions = S.sessions.filter((x) => x.id !== b.dataset.s);
     await db.del('sessions', b.dataset.s);
+    toast('Workout deleted');
     go('history');
   },
 
@@ -1459,10 +1463,9 @@ const actions = {
     downloadJSON(`openfit-routines-${todayISO()}.json`, exportRoutines(S.routines));
   },
   async wipe() {
-    if (!confirm('Erase ALL routines, workout history and settings from this device?')) return;
-    if (!confirm('Really erase everything? This cannot be undone.')) return;
     await Promise.all([db.clear('routines'), db.clear('sessions'), db.clear('meta')]);
     await load();
+    toast('Everything erased');
     go('');
     render();
   },
