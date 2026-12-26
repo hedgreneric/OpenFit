@@ -3,7 +3,7 @@ import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLa
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
 import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
-import { exerciseAnim, videoSearchUrl } from './exerciseAnim.js';
+import { exerciseAnim, videoSearchUrl, muscleDiagram } from './exerciseAnim.js';
 
 // ---------------------------------------------------------------- state
 
@@ -246,7 +246,10 @@ document.addEventListener('input', (e) => {
 function exerciseMedia(ex) {
   return `
     <div class="ex-media">
-      ${exerciseAnim(ex.name)}
+      <div class="ex-media-icons">
+        ${exerciseAnim(ex.name)}
+        ${muscleDiagram(ex.name)}
+      </div>
       <a class="btn small ghost vid-btn" href="${videoSearchUrl(ex.name)}" target="_blank" rel="noopener">▶ Watch video</a>
     </div>`;
 }
