@@ -134,7 +134,11 @@ function route() {
   return hash.split('/').filter(Boolean).map(decodeURIComponent);
 }
 function go(path) {
-  location.hash = '#/' + path;
+  const hash = '#/' + path;
+  // Setting the current hash again fires no hashchange, so redraw directly
+  // (e.g. starting a workout from the Workout tab).
+  if (location.hash === hash) showRoute();
+  else location.hash = hash;
 }
 
 function render() {
@@ -168,10 +172,11 @@ function render() {
   document.querySelectorAll('.tabbar a').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
   document.querySelector('.tabbar [data-tab="workout"]').classList.toggle('live', !!S.activeId);
 }
-window.addEventListener('hashchange', () => {
+function showRoute() {
   render();
   window.scrollTo(0, 0);
-});
+}
+window.addEventListener('hashchange', showRoute);
 
 // --------------------------------------------------------- summaries
 
