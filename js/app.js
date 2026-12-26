@@ -466,7 +466,6 @@ function renderSheet() {
           </tr>`).join('')}
       </table>
       <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>
-      <p class="hint">Leave weight blank for bodyweight / decide on the day. RPE 1–10.</p>
       <label>Rest between sets (seconds)<input data-bind="draft:restSeconds" data-num inputmode="numeric" value="${ex.restSeconds ?? ''}"></label>`;
   } else if (kind === 'stretch') {
     body = `
@@ -480,8 +479,7 @@ function renderSheet() {
             <td><button class="icon" data-act="draft-set-del" data-i="${i}" aria-label="Remove set">✕</button></td>
           </tr>`).join('')}
       </table>
-      <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>
-      <p class="hint">Tip: for one-sided stretches, add a set per side and say so in the notes.</p>`;
+      <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>`;
   } else if (kind === 'hiit') {
     body = `
       <div class="grid3">
@@ -757,7 +755,6 @@ function entryCard(s, e, i, u) {
             </tr>`;
           }).join('')}
         </table>
-        <p class="hint">Faint numbers are suggestions (weight from your history, reps/RPE from your routine). Type to override. Tick ✓ to log the set; blank fields take the suggestion. Unticked sets aren't saved.</p>
         <div class="row">
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
@@ -782,7 +779,6 @@ function entryCard(s, e, i, u) {
             </tr>`;
           }).join('')}
         </table>
-        <p class="hint">▶ Hold runs a countdown and ticks the set when it ends. Or tick ✓ yourself; a blank hold time takes the suggestion.</p>
         <div class="row">
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
@@ -1025,16 +1021,14 @@ function viewProgressExercise(name) {
         <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
         <td class="small">${d.sets.map((x) => `${x.holdSeconds}s`).join(', ')}</td>
         <td>${d.longest}s</td>
-        <td>${d.total}s</td></tr>`).join('')}</table>
-      <p class="hint">Chart: total seconds held per session.</p>`;
+        <td>${d.total}s</td></tr>`).join('')}</table>`;
   } else if (ser.kind === 'strength') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Sets (weight×reps@RPE)</th><th>${ser.anyWeight ? 'e1RM' : 'Max'}</th><th>Vol.</th></tr>
       ${ser.data.slice().reverse().map((d) => `<tr>
         <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
         <td class="small">${d.sets.map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ') || '–'}</td>
         <td>${ser.anyWeight ? (d.e1 ? Math.round(d.e1) : '–') : d.maxReps}</td>
-        <td>${Math.round(d.vol)}</td></tr>`).join('')}</table>
-      <p class="hint">${ser.anyWeight ? 'Chart: estimated 1-rep max (Epley) per session.' : 'Chart: max reps per session.'}</p>`;
+        <td>${Math.round(d.vol)}</td></tr>`).join('')}</table>`;
   } else if (ser.kind === 'hiit') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Rounds</th><th>Work/Rest</th><th>Avg HR</th></tr>
       ${rows.slice().reverse().map(({ s, e }) => `<tr><td><a href="#/session/${s.id}">${day(s)}</a></td><td>${e.roundsCompleted ?? '–'}/${e.target.rounds}</td><td>${e.target.workSeconds}s/${e.target.restSeconds}s</td><td>${e.avgHR ?? '–'}</td></tr>`).join('')}</table>`;
@@ -1061,7 +1055,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Import a routine</h2></div>
     <div class="card">
-      <p class="muted">Paste routine JSON (e.g. from an AI) or choose a <code>.json</code> file. See the README for the format.</p>
       <textarea id="import-text" rows="6" placeholder='{"format":"openfit-routine","version":1,"routines":[...]}'></textarea>
       <div class="row wrap">
         <button class="btn" data-act="import-paste">Import pasted JSON</button>
@@ -1072,7 +1065,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Make a routine with AI</h2></div>
     <div class="card">
-      <p class="muted">Copies a prompt that explains OpenFit's JSON format. Paste it into ChatGPT, Claude, Gemini, etc., describe the routine you want, then paste the reply above.</p>
       <div class="row wrap">
         <button class="btn" data-act="copy-prompt">📋 Copy AI prompt</button>
         <button class="btn ghost" data-act="copy-example">Copy example JSON</button>
@@ -1094,7 +1086,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Backup</h2></div>
     <div class="card">
-      <p class="muted">All data is stored only on this device. Export a backup now and then (e.g. save to Files / iCloud Drive) so you never lose your history.</p>
       <div class="row wrap">
         <button class="btn" data-act="backup">Export full backup</button>
         <label class="btn ghost file-btn">Restore backup…<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
