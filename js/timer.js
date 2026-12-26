@@ -95,7 +95,7 @@ function step() {
     advance();
   } else {
     const secs = Math.ceil(left());
-    if (!state.mini && secs <= 3 && secs !== state.lastCount) {
+    if (secs <= 3 && secs !== state.lastCount) {
       state.lastCount = secs;
       beep(660, 90);
     }
