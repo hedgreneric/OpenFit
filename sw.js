@@ -12,7 +12,7 @@ const ASSETS = [
   './js/schema.js',
   './js/ui.js',
   './js/timer.js',
-  './js/exerciseAnim.js',
+  './js/exerciseMedia.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',

@@ -196,11 +196,10 @@ table.mini-table a { color: var(--accent); text-decoration: none; }
 /* suggestions in the workout log read as faint, italic hints */
 table.sets.log input::placeholder { font-style: italic; color: #6c7385; }
 
-/* exercise media: animation + muscle diagram + video link */
+/* exercise media: muscle diagram + video link */
 .ex-media { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 2px; }
-.ex-media-icons { display: flex; align-items: flex-start; gap: 14px; }
 .ex-media .vid-btn { align-self: flex-start; }
-.muscle-map { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.muscle-map { align-self: flex-start; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
 .muscle-map svg { width: 46px; height: 76px; }
 .muscle-caption { font-size: 10px; line-height: 1.25; color: var(--muted); text-align: center; max-width: 100px; }
 .muscle-caption b { color: var(--text); font-weight: 700; }
