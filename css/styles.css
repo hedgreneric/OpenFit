@@ -34,6 +34,14 @@ header.top { display: flex; align-items: center; gap: 12px; justify-content: spa
 header.top h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
 .back { color: var(--accent); text-decoration: none; font-size: 17px; }
 
+header.top.workout-live {
+  position: sticky; top: env(safe-area-inset-top); z-index: 15; background: var(--bg);
+  margin: 0 -14px; padding-left: 14px; padding-right: 14px;
+}
+.workout-elapsed {
+  font-variant-numeric: tabular-nums; font-weight: 700; font-size: 20px; color: var(--accent);
+}
+
 h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0; }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin: 22px 2px 8px; gap: 8px; }
 

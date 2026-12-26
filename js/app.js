@@ -1,7 +1,7 @@
 import { db, uid, requestPersistence } from './db.js';
 import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
-import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtNum, todayISO, fmtDate, weekStart } from './ui.js';
+import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
 
 // ---------------------------------------------------------------- state
@@ -683,8 +683,9 @@ function viewWorkout(id) {
   const u = unitOf(s);
   const doneCount = s.entries.filter(entryDone).length;
   return `
-    <header class="top">
+    <header class="top ${isLive ? 'workout-live' : ''}">
       ${isLive ? '<h1>Workout</h1>' : `<a href="#/history" class="back">‹ History</a>`}
+      ${isLive && s.startedAt ? `<span class="workout-elapsed" id="workout-elapsed" data-started="${esc(s.startedAt)}">${fmtElapsed((Date.now() - new Date(s.startedAt).getTime()) / 1000)}</span>` : ''}
     </header>
     <div class="card">
       <div class="card-title">${esc(s.routineName)} — ${esc(s.dayName)}</div>
@@ -1548,6 +1549,12 @@ document.addEventListener('change', async (e) => {
   }
   if (e.target.id === 'import-file' || e.target.id === 'restore-file') e.target.value = '';
 });
+
+setInterval(() => {
+  const el = document.getElementById('workout-elapsed');
+  if (!el || !el.dataset.started) return;
+  el.textContent = fmtElapsed((Date.now() - new Date(el.dataset.started).getTime()) / 1000);
+}, 1000);
 
 // ------------------------------------------------------------------ boot
 

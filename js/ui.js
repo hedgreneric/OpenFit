@@ -80,6 +80,15 @@ export function fmtSeconds(s) {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+export function fmtElapsed(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600);
+  if (!h) return fmtSeconds(s);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
 export function fmtNum(n) {
   if (n === null || n === undefined || n === '') return '';
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
