@@ -31,9 +31,6 @@ async function load() {
   S.activeRoutineId = await db.getMeta('activeRoutineId', null);
   if (S.activeRoutineId && !routineById(S.activeRoutineId)) S.activeRoutineId = null;
   if (S.activeId && !sessionById(S.activeId)) S.activeId = null;
-  // A workout left "in progress" from a previous day was abandoned (app
-  // closed, phone locked, etc.), not paused — close it out automatically
-  // so it never sits there blocking today's workout from starting.
   if (S.activeId) {
     const s = sessionById(S.activeId);
     if (s && s.date !== todayISO()) {
@@ -605,8 +602,6 @@ function entryFromExercise(ex, excludeId) {
 
 async function startWorkout(routineId, dayId) {
   if (S.activeId) {
-    // Another workout is already active — close it out (same as tapping
-    // Finish) and start the new one right away, no confirmation needed.
     const prev = active();
     await setActive(null);
     if (prev) {
@@ -636,12 +631,6 @@ async function startWorkout(routineId, dayId) {
   go('workout');
 }
 
-// Only completed work is saved: unticked sets and cardio not marked done
-// are dropped. A workout with nothing completed isn't saved at all.
-// Returns true if the session was saved to history, false if it was discarded
-// for having nothing logged. Does not touch S.activeId or navigate — callers
-// (the explicit Finish action, auto-closing an abandoned workout, etc.)
-// handle that themselves.
 async function finalizeSession(s) {
   for (const e of s.entries) if (hasSets(e)) e.sets = e.sets.filter((x) => x.done);
   s.entries = s.entries.filter(entryLogged);
