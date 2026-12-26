@@ -113,3 +113,29 @@ export function weekStart(iso) {
   dt.setDate(dt.getDate() - day);
   return todayISO(dt);
 }
+
+// Standard gym plate denominations, heaviest first.
+export const PLATE_SET = { lb: [45, 35, 25, 10, 5, 2.5], kg: [25, 20, 15, 10, 5, 2.5, 1.25] };
+
+// How many of each plate to put on *each side* of the bar for a target
+// weight. Assumes an unlimited supply of each denomination. Returns
+// { perSide, plates: [{weight, count}], achieved, exact }.
+export function plateBreakdown(target, barWeight, unit = 'lb') {
+  const denoms = PLATE_SET[unit] || PLATE_SET.lb;
+  const perSide = (Number(target) - Number(barWeight)) / 2;
+  if (!Number.isFinite(perSide) || perSide <= 0) {
+    return { perSide: 0, plates: [], achieved: Number(barWeight) || 0, exact: Number(target) === Number(barWeight) };
+  }
+  let remaining = perSide;
+  const plates = [];
+  for (const d of denoms) {
+    let count = 0;
+    while (remaining >= d - 1e-6) {
+      remaining -= d;
+      count++;
+    }
+    if (count) plates.push({ weight: d, count });
+  }
+  const achievedPerSide = perSide - Math.max(remaining, 0);
+  return { perSide, plates, achieved: Number(barWeight) + achievedPerSide * 2, exact: remaining < 1e-6 };
+}

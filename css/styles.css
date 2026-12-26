@@ -215,3 +215,18 @@ table.sets.stretch td:nth-child(3) { width: 1%; white-space: nowrap; }
 .card.active-routine { background: color-mix(in srgb, var(--accent) 16%, var(--card)); box-shadow: inset 0 0 0 2px var(--accent); }
 .active-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin-bottom: 4px; }
 .card.active-routine .tag:not(.over) { background: color-mix(in srgb, var(--accent) 25%, transparent); color: #cfe0ff; }
+
+/* exercise media: muscle diagram + video link */
+.ex-media { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 2px; }
+.ex-media .vid-btn { align-self: flex-start; }
+.muscle-map { align-self: flex-start; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.muscle-map svg { width: 46px; height: 76px; }
+.muscle-caption { font-size: 10px; line-height: 1.25; color: var(--muted); text-align: center; max-width: 100px; }
+.muscle-caption b { color: var(--text); font-weight: 700; }
+
+/* plate calculator */
+.plate-calc { background: var(--card2); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.plate-calc label.inline { gap: 6px; }
+.plate-input { width: 64px !important; text-align: center; padding: 7px 6px; }
+.plate-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.plate-chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; font-size: 13px; font-weight: 600; }

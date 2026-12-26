@@ -1,8 +1,9 @@
 import { db, uid, requestPersistence } from './db.js';
 import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
-import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart } from './ui.js';
+import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
+import { videoSearchUrl, muscleDiagram } from './exerciseMedia.js';
 
 // ---------------------------------------------------------------- state
 
@@ -15,7 +16,12 @@ const S = {
   draft: null, // exercise being edited in the sheet
   sheet: null, // { onSave }
   importErrors: [],
+  plateOpen: new Set(), // exercise ids with the plate calculator expanded
+  plateCalc: {}, // exercise id -> { bar, target } (not persisted — UI only)
 };
+
+// Equipment where loading plates on a bar actually makes sense.
+const BAR_EQUIPMENT = new Set(['barbell', 'ez_bar', 'trap_bar', 'smith_machine']);
 
 const main = () => document.getElementById('main');
 const routineById = (id) => S.routines.find((r) => r.id === id);
@@ -207,6 +213,62 @@ function typeBadge(ex) {
   if (ex.type === 'stretch') return '<span class="badge stretch">Stretch</span>';
   if (ex.cardioType === 'hiit') return '<span class="badge hiit">HIIT</span>';
   return '<span class="badge endurance">Endurance</span>';
+}
+
+// --------------------------------------------------------- plate calculator
+
+function initPlateCalc(id, ex, unit) {
+  if (S.plateCalc[id]) return S.plateCalc[id];
+  // Prefill from whatever's heaviest: a logged weight, or failing that the
+  // planned/suggested weight shown faintly in the set rows.
+  const weights = (ex.sets || []).map((s) => s.weight ?? suggestOf(s).weight).filter((w) => w != null);
+  const firstWeight = weights.length ? Math.max(...weights) : null;
+  return (S.plateCalc[id] = { bar: unit === 'kg' ? 20 : 45, target: firstWeight ?? '' });
+}
+
+function plateResultHTML(id, unit) {
+  const st = S.plateCalc[id];
+  const target = Number(st.target);
+  const barW = Number(st.bar);
+  if (!st.target || !(target > barW)) return `<div class="muted small">Enter a target weight heavier than the bar.</div>`;
+  const { perSide, plates, exact } = plateBreakdown(target, barW, unit);
+  if (!plates.length) return `<div class="muted small">Just the bar — no plates needed.</div>`;
+  const chips = plates.map((p) => `<span class="plate-chip">${p.count}×${fmtNum(p.weight)}</span>`).join('');
+  return `<div class="plate-chips">${chips}</div><div class="muted small">${fmtNum(perSide)} ${unit} per side${exact ? '' : ' (closest — exact not possible with standard plates)'}</div>`;
+}
+
+function renderPlateCalc(id, ex, unit) {
+  const st = initPlateCalc(id, ex, unit);
+  return `
+    <div class="plate-calc">
+      <div class="row tight wrap">
+        <label class="inline">Bar <input class="plate-input" type="number" inputmode="decimal" data-plate="${id}" data-field="bar" value="${st.bar}"></label>
+        <label class="inline">Target <input class="plate-input" type="number" inputmode="decimal" data-plate="${id}" data-field="target" value="${st.target}"></label>
+        <span class="muted small">${unit}, per side</span>
+      </div>
+      <div id="plate-result-${id}">${plateResultHTML(id, unit)}</div>
+    </div>`;
+}
+
+document.addEventListener('input', (e) => {
+  const inp = e.target.closest('[data-plate]');
+  if (!inp) return;
+  const id = inp.dataset.plate;
+  const st = S.plateCalc[id] || (S.plateCalc[id] = { bar: 45, target: '' });
+  st[inp.dataset.field] = inp.value;
+  const out = document.getElementById(`plate-result-${id}`);
+  const unit = inp.closest('.card')?.dataset.unit || S.settings.unit;
+  if (out) out.innerHTML = plateResultHTML(id, unit);
+});
+
+// Media shown on every exercise/stretch card: a muscle diagram (when the
+// exercise is in the library) and a video search button.
+function exerciseMedia(ex) {
+  return `
+    <div class="ex-media">
+      ${muscleDiagram(ex.name)}
+      <a class="btn small ghost vid-btn" href="${videoSearchUrl(ex.name)}" target="_blank" rel="noopener">▶ Watch video</a>
+    </div>`;
 }
 
 function todayWeekday() {
@@ -407,6 +469,7 @@ function viewDay(rid, did) {
       <div class="card">
         <div class="card-title">${typeBadge(ex)} ${esc(ex.name)}</div>
         <div class="muted">${esc(equipmentName(ex.equipment))}</div>
+        ${exerciseMedia(ex)}
         ${ex.type === 'stretch'
           ? `<table class="sets mini-table"><tr><th>#</th><th>Hold</th></tr>${ex.sets.map((x, k) => `<tr><td>${k + 1}</td><td>${x.holdSeconds ?? '–'} s</td></tr>`).join('')}</table>`
           : ex.type === 'strength'
@@ -753,12 +816,15 @@ function entryCard(s, e, i, u) {
         <button class="icon" data-act="w-del" data-i="${i}">✕</button>
       </div>
     </div>
+    ${exerciseMedia(e)}
     ${e.notes ? `<div class="notes">${esc(e.notes)}</div>` : ''}
     ${lastLine}`;
 
   if (e.type === 'strength') {
+    const canPlate = BAR_EQUIPMENT.has(e.equipment);
+    const plateOpen = canPlate && S.plateOpen.has(e.id);
     return `
-      <div class="card entry ${entryDone(e) ? 'done' : ''}">
+      <div class="card entry ${entryDone(e) ? 'done' : ''}" data-unit="${u}">
         ${head}
         <table class="sets edit log">
           <tr><th>#</th><th>${u}</th><th>Reps</th><th>RPE</th><th>✓</th></tr>
@@ -775,11 +841,13 @@ function entryCard(s, e, i, u) {
             </tr>`;
           }).join('')}
         </table>
-        <div class="row">
+        <div class="row wrap">
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
           ${e.restSeconds ? `<button class="btn small ghost" data-act="rest" data-i="${i}">Rest ${fmtSeconds(e.restSeconds)}</button>` : ''}
+          ${canPlate ? `<button class="btn small ghost" data-act="plate-toggle" data-id="${e.id}">🏋️ Plates</button>` : ''}
         </div>
+        ${plateOpen ? renderPlateCalc(e.id, e, u) : ''}
       </div>`;
   }
   if (e.type === 'stretch') {
@@ -1325,6 +1393,12 @@ const actions = {
   },
   'w-up': (b) => moveEntry(+b.dataset.i, -1),
   'w-down': (b) => moveEntry(+b.dataset.i, 1),
+  'plate-toggle'(b) {
+    const id = b.dataset.id;
+    if (S.plateOpen.has(id)) S.plateOpen.delete(id);
+    else S.plateOpen.add(id);
+    render();
+  },
   'w-del'(b) {
     const s = currentSessionFromRoute();
     const e = s.entries[+b.dataset.i];
