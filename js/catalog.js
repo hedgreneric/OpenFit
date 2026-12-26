@@ -34,6 +34,15 @@ export const CARDIO_EQUIPMENT = [
   { id: 'outdoor', name: 'Outdoor (run/ride)' },
 ];
 
+export const STRETCH_EQUIPMENT = [
+  { id: 'bodyweight', name: 'Bodyweight / Mat', exercises: ['Hamstring Stretch', 'Quad Stretch', 'Hip Flexor Stretch', 'Couch Stretch', 'Pigeon Pose', 'Figure-4 Stretch', 'Butterfly Stretch', 'Calf Stretch', "Child's Pose", 'Cat-Cow', 'Cobra Stretch', 'Downward Dog', "World's Greatest Stretch", 'Doorway Chest Stretch', 'Cross-Body Shoulder Stretch', 'Overhead Triceps Stretch', 'Lat Stretch', 'Neck Stretch', 'Seated Spinal Twist'] },
+  { id: 'resistance_band', name: 'Resistance Band', exercises: ['Banded Hamstring Stretch', 'Banded Shoulder Dislocate', 'Banded Hip Distraction'] },
+  { id: 'stretch_strap', name: 'Stretch Strap', exercises: ['Strap Hamstring Stretch', 'Strap Quad Stretch', 'Strap Shoulder Stretch'] },
+  { id: 'foam_roller', name: 'Foam Roller', exercises: ['Thoracic Extension', 'Foam Roller Chest Opener', 'Foam Roll Quads', 'Foam Roll IT Band', 'Foam Roll Upper Back'] },
+  { id: 'yoga_block', name: 'Yoga Block', exercises: ['Supported Bridge', 'Half Split', 'Supported Fish Pose'] },
+  { id: 'pullup_bar', name: 'Pull-up Bar', exercises: ['Dead Hang'] },
+];
+
 export const HR_ZONES = [
   { zone: 1, name: 'Recovery', low: 0.5, high: 0.6 },
   { zone: 2, name: 'Endurance', low: 0.6, high: 0.7 },
@@ -42,7 +51,7 @@ export const HR_ZONES = [
   { zone: 5, name: 'VO2 Max', low: 0.9, high: 1.0 },
 ];
 
-const ALL = [...STRENGTH_EQUIPMENT, ...CARDIO_EQUIPMENT];
+const ALL = [...STRENGTH_EQUIPMENT, ...CARDIO_EQUIPMENT, ...STRETCH_EQUIPMENT];
 
 export function equipmentName(id) {
   const e = ALL.find((x) => x.id === id);

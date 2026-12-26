@@ -1,7 +1,7 @@
 import { db, uid, requestPersistence } from './db.js';
-import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
+import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
-import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown } from './ui.js';
+import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown } from './ui.js';
 import { startTimer, hiitPhases } from './timer.js';
 import { videoSearchUrl, muscleDiagram } from './exerciseMedia.js';
 
@@ -12,6 +12,7 @@ const S = {
   sessions: [],
   settings: { unit: 'lb', maxHR: null },
   activeId: null,
+  activeRoutineId: null, // the one routine currently being run (week clock running)
   draft: null, // exercise being edited in the sheet
   sheet: null, // { onSave }
   importErrors: [],
@@ -33,7 +34,19 @@ async function load() {
   S.sessions = await db.all('sessions');
   S.settings = { ...S.settings, ...(await db.getMeta('settings', {})) };
   S.activeId = await db.getMeta('activeSessionId', null);
+  S.activeRoutineId = await db.getMeta('activeRoutineId', null);
+  if (S.activeRoutineId && !routineById(S.activeRoutineId)) S.activeRoutineId = null;
   if (S.activeId && !sessionById(S.activeId)) S.activeId = null;
+  // A workout left "in progress" from a previous day was abandoned (app
+  // closed, phone locked, etc.), not paused — close it out automatically
+  // so it never sits there blocking today's workout from starting.
+  if (S.activeId) {
+    const s = sessionById(S.activeId);
+    if (s && s.date !== todayISO()) {
+      await setActive(null);
+      await finalizeSession(s);
+    }
+  }
   sortData();
 }
 
@@ -183,7 +196,13 @@ function setSummary(sets, unit) {
   return parts.join(', ');
 }
 
+function holdSummary(sets) {
+  const holds = sets.map((x) => x.holdSeconds);
+  return holds.every((h) => h === holds[0]) ? `${holds.length} × ${holds[0] ?? '?'}s hold` : holds.map((h) => `${h ?? '?'}s`).join(', ');
+}
+
 function exerciseSummary(ex, unit) {
+  if (ex.type === 'stretch') return `Stretch · ${holdSummary(ex.sets)}`;
   if (ex.type === 'strength') return `${ex.sets.length} set${ex.sets.length === 1 ? '' : 's'} · ${setSummary(ex.sets, unit)}`;
   if (ex.cardioType === 'hiit') return `HIIT · ${ex.rounds} × ${fmtSeconds(ex.workSeconds)} on / ${fmtSeconds(ex.restSeconds)} off`;
   return `Endurance · ${fmtNum(ex.durationMinutes)} min · Zone ${ex.hrZone}`;
@@ -191,6 +210,7 @@ function exerciseSummary(ex, unit) {
 
 function typeBadge(ex) {
   if (ex.type === 'strength') return '<span class="badge strength">Strength</span>';
+  if (ex.type === 'stretch') return '<span class="badge stretch">Stretch</span>';
   if (ex.cardioType === 'hiit') return '<span class="badge hiit">HIIT</span>';
   return '<span class="badge endurance">Endurance</span>';
 }
@@ -276,6 +296,51 @@ function fmtEdited(iso) {
   return date;
 }
 
+// ---- active routine + week limit
+// Only one routine is active at a time (meta "activeRoutineId").
+// r.durationWeeks: program length in weeks (null = no limit).
+// r.cycleStart: YYYY-MM-DD the active run began — set by "Start routine",
+// set to today again by "Restart week count".
+// Changing durationWeeks never touches cycleStart; the status is recomputed.
+function isActiveRoutine(r) {
+  return !!r && r.id === S.activeRoutineId;
+}
+function weekLimit(r) {
+  const n = Math.floor(Number(r.durationWeeks));
+  return n >= 1 ? n : null;
+}
+
+function daysBetween(a, b) {
+  const [y1, m1, d1] = a.split('-').map(Number);
+  const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 864e5);
+}
+
+function routineProgress(r) {
+  const limit = weekLimit(r);
+  if (!isActiveRoutine(r) || !r.cycleStart) return { started: false, limit, week: 0, over: false };
+  const week = Math.floor(Math.max(0, daysBetween(r.cycleStart, todayISO())) / 7) + 1;
+  return { started: true, limit, week, over: limit != null && week > limit };
+}
+
+function limitTag(r) {
+  const p = routineProgress(r);
+  if (p.over) return `<span class="tag over">Over ${p.limit}-week limit · week ${p.week}</span>`;
+  if (p.started && p.limit) return `<span class="tag">Week ${p.week} of ${p.limit}</span>`;
+  if (p.started) return `<span class="tag">Week ${p.week}</span>`;
+  if (p.limit) return `<span class="tag">${p.limit} weeks</span>`;
+  return '';
+}
+
+function limitStatus(r) {
+  const p = routineProgress(r);
+  const since = r.cycleStart ? fmtDate(r.cycleStart, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  if (!p.started) return `Not active. Tap <b>Start routine</b> to make it your current program and begin week 1 today.${p.limit ? '' : ' No week limit.'}`;
+  if (p.over) return `<b class="over-text">Past the ${p.limit}-week limit</b> — week ${p.week} since ${since}. You can keep using it, or restart the week count.`;
+  if (p.limit) return `Week ${p.week} of ${p.limit} — started ${since}.`;
+  return `Week ${p.week} — started ${since}. No week limit.`;
+}
+
 function weekdayTag(d) {
   return d.weekday ? `<span class="wd">${d.weekday.slice(0, 3)}</span>` : '';
 }
@@ -292,18 +357,22 @@ function viewHome() {
         <div class="row"><button class="btn" data-act="new-routine">New routine</button><button class="btn ghost" data-act="load-sample">Load sample</button></div>
         <div class="row"><a class="btn ghost" href="#/settings">Import JSON / AI prompt</a></div>
       </div>` : ''}
-    ${[...S.routines].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
+    ${[...S.routines].sort((a, b) => (isActiveRoutine(b) - isActiveRoutine(a)) || (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
       const next = nextDayFor(r);
       const isToday = next && next.weekday === todayWeekday();
+      const on = isActiveRoutine(r);
       return `
-      <div class="card">
+      <div class="card ${on ? 'active-routine' : ''}">
+        ${on ? '<div class="active-label">Current routine</div>' : ''}
         <a class="card-link" href="#/routine/${r.id}">
-          <div class="card-title">${esc(r.name)} <span class="chev">›</span></div>
+          <div class="card-title">${esc(r.name)} ${limitTag(r)} <span class="chev">›</span></div>
           ${r.description ? `<div class="muted">${esc(r.description)}</div>` : ''}
           <div class="day-chips">${r.days.map((d) => `<span class="day-chip">${weekdayTag(d)}${esc(d.name)}</span>`).join('')}</div>
           <div class="muted small">Last modified ${fmtEdited(r.updatedAt)}</div>
         </a>
-        ${next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''}
+        ${on
+          ? next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''
+          : `<div class="row"><button class="btn ghost" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button></div>`}
       </div>`;
     }).join('')}
     ${S.routines.length ? `<div class="row"><button class="btn ghost" data-act="new-routine">+ New routine</button><a class="btn ghost" href="#/settings">Import</a></div>` : ''}
@@ -316,7 +385,14 @@ function viewHome() {
 function viewRoutine(id) {
   const r = routineById(id);
   if (!r) return notFound();
-  scopes.routine = { obj: r, save: () => saveRoutine(r) };
+  scopes.routine = {
+    obj: r,
+    save: () => {
+      saveRoutine(r);
+      const el = document.getElementById('limit-status');
+      if (el) el.innerHTML = limitStatus(r);
+    },
+  };
   return `
     <header class="top"><a href="#/" class="back">‹ Home</a><span class="muted small">Modified ${fmtEdited(r.updatedAt)}</span></header>
     <div class="card">
@@ -328,6 +404,19 @@ function viewRoutine(id) {
           <option value="kg" ${r.unit === 'kg' ? 'selected' : ''}>kg</option>
         </select>
       </label>
+    </div>
+    <div class="section-head"><h2>Program length</h2>${limitTag(r)}</div>
+    <div class="card">
+      <label>Week limit (blank = no limit)
+        <input data-bind="routine:durationWeeks" data-num inputmode="numeric" placeholder="∞" value="${weekLimit(r) ?? ''}">
+      </label>
+      <p class="hint" id="limit-status">${limitStatus(r)}</p>
+      <div class="row wrap">
+        ${isActiveRoutine(r)
+          ? `<button class="btn small ghost" data-act="routine-reset" data-r="${r.id}">↺ Restart week count</button>
+             <button class="btn small ghost danger-text" data-act="routine-end" data-r="${r.id}">End routine</button>`
+          : `<button class="btn small" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button>`}
+      </div>
     </div>
     <div class="section-head"><h2>Days</h2><button class="btn small" data-act="add-day" data-r="${r.id}">+ Day</button></div>
     ${r.days.length === 0 ? '<p class="muted">No days yet.</p>' : ''}
@@ -375,13 +464,15 @@ function viewDay(rid, did) {
       <label>Notes<textarea data-bind="day:notes" rows="2">${esc(d.notes)}</textarea></label>
     </div>
     <div class="section-head"><h2>Exercises</h2><button class="btn small" data-act="ex-add" data-r="${r.id}" data-d="${d.id}">+ Exercise</button></div>
-    ${d.exercises.length === 0 ? '<p class="muted">No exercises yet. Add strength, HIIT, or endurance work in any order.</p>' : ''}
+    ${d.exercises.length === 0 ? '<p class="muted">No exercises yet. Add strength, HIIT, endurance, or stretch work in any order.</p>' : ''}
     ${d.exercises.map((ex, i) => `
       <div class="card">
         <div class="card-title">${typeBadge(ex)} ${esc(ex.name)}</div>
         <div class="muted">${esc(equipmentName(ex.equipment))}</div>
         ${exerciseMedia(ex)}
-        ${ex.type === 'strength'
+        ${ex.type === 'stretch'
+          ? `<table class="sets mini-table"><tr><th>#</th><th>Hold</th></tr>${ex.sets.map((x, k) => `<tr><td>${k + 1}</td><td>${x.holdSeconds ?? '–'} s</td></tr>`).join('')}</table>`
+          : ex.type === 'strength'
           ? `<table class="sets mini-table"><tr><th>#</th><th>Weight</th><th>Reps</th><th>RPE</th></tr>${ex.sets.map((s, k) => `<tr><td>${k + 1}</td><td>${s.weight != null ? fmtNum(s.weight) + ' ' + r.unit : 'BW'}</td><td>${s.reps ?? '–'}</td><td>${s.rpe ?? '–'}</td></tr>`).join('')}</table>${ex.restSeconds ? `<div class="muted">Rest ${fmtSeconds(ex.restSeconds)}</div>` : ''}`
           : ex.cardioType === 'hiit'
             ? `<div>${ex.rounds} rounds · ${fmtSeconds(ex.workSeconds)} high / ${fmtSeconds(ex.restSeconds)} rest</div>`
@@ -402,12 +493,13 @@ function viewDay(rid, did) {
 // ------------------------------------------------- exercise editor sheet
 
 function newExercise(kind) {
+  if (kind === 'stretch') return { id: uid(), type: 'stretch', name: '', equipment: 'bodyweight', notes: '', sets: [{ holdSeconds: 30 }, { holdSeconds: 30 }] };
   if (kind === 'hiit') return { id: uid(), type: 'cardio', cardioType: 'hiit', name: '', equipment: 'stationary_bike', notes: '', workSeconds: 30, restSeconds: 60, rounds: 8 };
   if (kind === 'endurance') return { id: uid(), type: 'cardio', cardioType: 'endurance', name: '', equipment: 'treadmill', notes: '', hrZone: 2, durationMinutes: 30 };
   return { id: uid(), type: 'strength', name: '', equipment: 'barbell', notes: '', restSeconds: 120, sets: [{ weight: null, reps: 8, rpe: 8 }, { weight: null, reps: 8, rpe: 8 }, { weight: null, reps: 8, rpe: 8 }] };
 }
 function kindOf(ex) {
-  return ex.type === 'strength' ? 'strength' : ex.cardioType;
+  return ex.type === 'cardio' ? ex.cardioType : ex.type;
 }
 
 function openSheet(draft, unit, onSave, title) {
@@ -428,9 +520,9 @@ function renderSheet() {
   const { unit, title } = S.sheet;
   scopes.draft = { obj: ex, rerender: renderSheet };
   const kind = kindOf(ex);
-  const equip = ex.type === 'strength' ? STRENGTH_EQUIPMENT : CARDIO_EQUIPMENT;
+  const equip = ex.type === 'strength' ? STRENGTH_EQUIPMENT : ex.type === 'stretch' ? STRETCH_EQUIPMENT : CARDIO_EQUIPMENT;
   const known = equip.some((e) => e.id === ex.equipment);
-  const suggestions = ex.type === 'strength' ? (STRENGTH_EQUIPMENT.find((e) => e.id === ex.equipment)?.exercises || []) : [];
+  const suggestions = ex.type === 'cardio' ? [] : equip.find((e) => e.id === ex.equipment)?.exercises || [];
   let body = '';
   if (kind === 'strength') {
     body = `
@@ -447,8 +539,20 @@ function renderSheet() {
           </tr>`).join('')}
       </table>
       <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>
-      <p class="hint">Leave weight blank for bodyweight / decide on the day. RPE 1–10.</p>
       <label>Rest between sets (seconds)<input data-bind="draft:restSeconds" data-num inputmode="numeric" value="${ex.restSeconds ?? ''}"></label>`;
+  } else if (kind === 'stretch') {
+    body = `
+      <div class="sub">Sets — how long to hold the stretch each set</div>
+      <table class="sets edit">
+        <tr><th>#</th><th>Hold (seconds)</th><th></th></tr>
+        ${ex.sets.map((x, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><input data-bind="draft:sets.${i}.holdSeconds" data-num inputmode="numeric" value="${x.holdSeconds ?? ''}"></td>
+            <td><button class="icon" data-act="draft-set-del" data-i="${i}" aria-label="Remove set">✕</button></td>
+          </tr>`).join('')}
+      </table>
+      <div class="row"><button class="btn small ghost" data-act="draft-set-add">+ Add set</button></div>`;
   } else if (kind === 'hiit') {
     body = `
       <div class="grid3">
@@ -475,7 +579,7 @@ function renderSheet() {
         <button class="btn small" data-act="sheet-save">Save</button>
       </div>
       <div class="seg">
-        ${['strength', 'hiit', 'endurance'].map((k) => `<button data-act="draft-kind" data-k="${k}" class="${k === kind ? 'on' : ''}">${k === 'strength' ? 'Strength' : k === 'hiit' ? 'Cardio · HIIT' : 'Cardio · Endurance'}</button>`).join('')}
+        ${[['strength', 'Strength'], ['hiit', 'HIIT'], ['endurance', 'Endurance'], ['stretch', 'Stretch']].map(([k, label]) => `<button data-act="draft-kind" data-k="${k}" class="${k === kind ? 'on' : ''}">${label}</button>`).join('')}
       </div>
       <label>Equipment
         <select data-bind="draft:equipment" data-rerender>
@@ -484,7 +588,7 @@ function renderSheet() {
         </select>
       </label>
       <label>Exercise name
-        <input data-bind="draft:name" value="${esc(ex.name)}" list="ex-suggest" placeholder="${ex.type === 'strength' ? 'e.g. Bench Press' : 'e.g. Bike Sprints'}" autocomplete="off">
+        <input data-bind="draft:name" value="${esc(ex.name)}" list="ex-suggest" placeholder="${ex.type === 'strength' ? 'e.g. Bench Press' : ex.type === 'stretch' ? 'e.g. Hamstring Stretch' : 'e.g. Bike Sprints'}" autocomplete="off">
         <datalist id="ex-suggest">${suggestions.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       </label>
       ${suggestions.length ? `<div class="chips">${suggestions.map((n) => `<button class="chip ${n === ex.name ? 'on' : ''}" data-act="draft-name" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
@@ -495,7 +599,8 @@ function renderSheet() {
 
 function validateDraft(ex) {
   if (!ex.name || !ex.name.trim()) return 'Give the exercise a name.';
-  if (ex.type === 'strength' && ex.sets.length === 0) return 'Add at least one set.';
+  if ((ex.type === 'strength' || ex.type === 'stretch') && ex.sets.length === 0) return 'Add at least one set.';
+  if (ex.type === 'stretch' && ex.sets.some((x) => !(x.holdSeconds > 0))) return 'Give every set a hold time.';
   if (ex.cardioType === 'hiit' && (!(ex.workSeconds > 0) || !(ex.rounds >= 1) || ex.restSeconds == null)) return 'Fill in high time, rest time, and rounds.';
   if (ex.cardioType === 'endurance' && !(ex.durationMinutes > 0)) return 'Fill in a duration.';
   return null;
@@ -541,6 +646,18 @@ function entryFromExercise(ex, excludeId) {
       }),
     };
   }
+  if (ex.type === 'stretch') {
+    // Hold time: the routine's plan, falling back to what you held last time.
+    const last = lastPerformance(ex.name, 'stretch', excludeId);
+    const lastSets = last ? loggedSets(last.entry) : [];
+    return {
+      ...base,
+      sets: ex.sets.map((t, i) => {
+        const prev = lastSets[i] || lastSets[lastSets.length - 1] || null;
+        return { holdSeconds: null, done: false, target: { holdSeconds: t.holdSeconds ?? null }, suggest: { holdSeconds: t.holdSeconds ?? prev?.holdSeconds ?? null } };
+      }),
+    };
+  }
   if (ex.cardioType === 'hiit') {
     return { ...base, cardioType: 'hiit', target: { workSeconds: ex.workSeconds, restSeconds: ex.restSeconds, rounds: ex.rounds }, roundsCompleted: null, avgHR: null, done: false };
   }
@@ -549,9 +666,14 @@ function entryFromExercise(ex, excludeId) {
 
 async function startWorkout(routineId, dayId) {
   if (S.activeId) {
-    const a = active();
-    if (!confirm(`You already have "${a.dayName || 'a workout'}" in progress. Finish it and start this one?`)) return;
-    await finishWorkout(false);
+    // Another workout is already active — close it out (same as tapping
+    // Finish) and start the new one right away, no confirmation needed.
+    const prev = active();
+    await setActive(null);
+    if (prev) {
+      const saved = await finalizeSession(prev);
+      if (saved) toast(`Finished "${prev.dayName || 'previous workout'}" automatically`);
+    }
   }
   const r = routineById(routineId);
   const d = r ? r.days.find((x) => x.id === dayId) : null;
@@ -577,33 +699,37 @@ async function startWorkout(routineId, dayId) {
 
 // Only completed work is saved: unticked sets and cardio not marked done
 // are dropped. A workout with nothing completed isn't saved at all.
-async function finishWorkout(navigate = true) {
-  const s = active();
-  if (!s) return;
-  for (const e of s.entries) if (e.type === 'strength') e.sets = e.sets.filter((x) => x.done);
+// Returns true if the session was saved to history, false if it was discarded
+// for having nothing logged. Does not touch S.activeId or navigate — callers
+// (the explicit Finish action, auto-closing an abandoned workout, etc.)
+// handle that themselves.
+async function finalizeSession(s) {
+  for (const e of s.entries) if (hasSets(e)) e.sets = e.sets.filter((x) => x.done);
   s.entries = s.entries.filter(entryLogged);
-  await setActive(null);
   if (!s.entries.length) {
     S.sessions = S.sessions.filter((x) => x.id !== s.id);
     await db.del('sessions', s.id);
-    if (navigate) {
-      toast('Nothing was marked complete — workout not saved');
-      go('');
-    }
-    return;
+    return false;
   }
   s.finishedAt = new Date().toISOString();
   await saveSession(s, true);
-  if (navigate) {
-    toast('Workout saved 💪');
-    go('session/' + s.id);
-  }
+  return true;
 }
 
-function pendingCount(s) {
-  let n = 0;
-  for (const e of s.entries) n += e.type === 'strength' ? e.sets.filter((x) => !x.done).length : e.done ? 0 : 1;
-  return n;
+async function finishWorkout(navigate = true) {
+  const s = active();
+  if (!s) return;
+  await setActive(null);
+  const saved = await finalizeSession(s);
+  if (navigate) {
+    if (saved) {
+      toast('Workout saved 💪');
+      go('session/' + s.id);
+    } else {
+      toast('Nothing was marked complete — workout not saved');
+      go('');
+    }
+  }
 }
 
 function viewWorkout(id) {
@@ -620,8 +746,9 @@ function viewWorkout(id) {
   const u = unitOf(s);
   const doneCount = s.entries.filter(entryDone).length;
   return `
-    <header class="top">
+    <header class="top ${isLive ? 'workout-live' : ''}">
       ${isLive ? '<h1>Workout</h1>' : `<a href="#/history" class="back">‹ History</a>`}
+      ${isLive && s.startedAt ? `<span class="workout-elapsed" id="workout-elapsed" data-started="${esc(s.startedAt)}">${fmtElapsed((Date.now() - new Date(s.startedAt).getTime()) / 1000)}</span>` : ''}
     </header>
     <div class="card">
       <div class="card-title">${esc(s.routineName)} — ${esc(s.dayName)}</div>
@@ -641,13 +768,21 @@ function viewWorkout(id) {
   `;
 }
 
+// Strength and stretch entries are lists of sets; cardio is a single entry.
+// Per type: the fields a set has, and the one it can't be logged without.
+const SET_FIELDS = { strength: ['weight', 'reps', 'rpe'], stretch: ['holdSeconds'] };
+const SET_REQUIRED = { strength: 'reps', stretch: 'holdSeconds' };
+function hasSets(e) {
+  return e.type === 'strength' || e.type === 'stretch';
+}
+
 // Only sets ticked ✓ count as performed (history, last time, progress).
 function loggedSets(e) {
-  return e.sets.filter((x) => x.done && x.reps != null);
+  return e.sets.filter((x) => x.done && x[SET_REQUIRED[e.type]] != null);
 }
 
 function entryLogged(e) {
-  return e.type === 'strength' ? loggedSets(e).length > 0 : !!e.done;
+  return hasSets(e) ? loggedSets(e).length > 0 : !!e.done;
 }
 
 const BODYWEIGHT_EQUIPMENT = ['bodyweight', 'pullup_bar', 'dip_station'];
@@ -656,7 +791,7 @@ function suggestOf(x) {
 }
 
 function entryDone(e) {
-  return e.type === 'strength' ? e.sets.length > 0 && e.sets.every((x) => x.done) : !!e.done;
+  return hasSets(e) ? e.sets.length > 0 && e.sets.every((x) => x.done) : !!e.done;
 }
 
 function entryCard(s, e, i, u) {
@@ -666,7 +801,8 @@ function entryCard(s, e, i, u) {
   if (last) {
     const le = last.entry;
     let txt;
-    if (e.type === 'strength') txt = loggedSets(le).map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ');
+    if (e.type === 'stretch') txt = loggedSets(le).map((x) => `${x.holdSeconds}s`).join(', ');
+    else if (e.type === 'strength') txt = loggedSets(le).map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ');
     else if (le.cardioType === 'hiit') txt = `${le.roundsCompleted ?? '?'} rounds`;
     else txt = `${le.durationMinutes ?? '?'} min${le.avgHR ? ', ' + le.avgHR + ' bpm' : ''}${le.distance ? ', ' + le.distance : ''}`;
     if (txt) lastLine = `<div class="last">Last (${fmtDate(last.session.date, { month: 'short', day: 'numeric' })}): ${esc(txt)}</div>`;
@@ -705,7 +841,6 @@ function entryCard(s, e, i, u) {
             </tr>`;
           }).join('')}
         </table>
-        <p class="hint">Faint numbers are suggestions (weight from your history, reps/RPE from your routine). Type to override. Tick ✓ to log the set; blank fields take the suggestion. Unticked sets aren't saved.</p>
         <div class="row wrap">
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
@@ -713,6 +848,29 @@ function entryCard(s, e, i, u) {
           ${canPlate ? `<button class="btn small ghost" data-act="plate-toggle" data-id="${e.id}">🏋️ Plates</button>` : ''}
         </div>
         ${plateOpen ? renderPlateCalc(e.id, e, u) : ''}
+      </div>`;
+  }
+  if (e.type === 'stretch') {
+    return `
+      <div class="card entry ${entryDone(e) ? 'done' : ''}">
+        ${head}
+        <table class="sets edit log stretch">
+          <tr><th>#</th><th>Hold (sec)</th><th></th><th>✓</th></tr>
+          ${e.sets.map((x, k) => {
+            const sg = suggestOf(x);
+            return `
+            <tr class="${x.done ? 'done' : ''}">
+              <td>${k + 1}</td>
+              <td><input data-bind="${p}.sets.${k}.holdSeconds" data-num inputmode="numeric" value="${x.holdSeconds ?? ''}" placeholder="${sg.holdSeconds ?? '–'}"></td>
+              <td><button class="btn small ghost" data-act="hold-go" data-i="${i}" data-k="${k}">▶ Hold</button></td>
+              <td><input type="checkbox" class="check" data-act-change="set-done" data-i="${i}" data-k="${k}" data-bind="${p}.sets.${k}.done" ${x.done ? 'checked' : ''}></td>
+            </tr>`;
+          }).join('')}
+        </table>
+        <div class="row">
+          <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
+          <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
+        </div>
       </div>`;
   }
   if (e.cardioType === 'hiit') {
@@ -757,8 +915,11 @@ function sessionStats(s) {
   let volume = 0;
   let sets = 0;
   let cardioMin = 0;
+  let stretchSec = 0;
   for (const e of s.entries) {
-    if (e.type === 'strength') {
+    if (e.type === 'stretch') {
+      for (const x of loggedSets(e)) stretchSec += x.holdSeconds;
+    } else if (e.type === 'strength') {
       for (const x of loggedSets(e)) { sets++; volume += (x.weight || 0) * x.reps; }
     } else if (e.cardioType === 'hiit') {
       const r = e.roundsCompleted ?? (e.done ? e.target.rounds : 0);
@@ -768,7 +929,7 @@ function sessionStats(s) {
     }
   }
   const mins = s.finishedAt && s.startedAt ? Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000) : null;
-  return { volume, sets, cardioMin: Math.round(cardioMin), mins };
+  return { volume, sets, cardioMin: Math.round(cardioMin), stretchMin: Math.round(stretchSec / 6) / 10, mins };
 }
 
 function sessionRow(s) {
@@ -777,6 +938,7 @@ function sessionRow(s) {
   if (st.sets) bits.push(`${st.sets} sets`);
   if (st.volume) bits.push(`${Math.round(st.volume).toLocaleString()} ${unitOf(s)}`);
   if (st.cardioMin) bits.push(`${st.cardioMin} min cardio`);
+  if (st.stretchMin) bits.push(`${fmtNum(st.stretchMin)} min stretching`);
   if (st.mins) bits.push(`${st.mins} min`);
   return `<a class="hist-row" href="#/session/${s.id}">
       <div><b>${esc(s.dayName)}</b> <span class="muted">· ${fmtDate(s.date)}</span></div>
@@ -852,9 +1014,16 @@ function progressData(name) {
 }
 
 // One number per session to chart: est. 1RM (or max reps for bodyweight),
-// HIIT rounds completed, or endurance minutes.
+// HIIT rounds completed, endurance minutes, or total stretch hold time.
 function exerciseSeries(rows) {
   const first = rows[0].e;
+  if (first.type === 'stretch') {
+    const data = rows.map(({ s, e }) => {
+      const sets = loggedSets(e);
+      return { s, e, sets, total: sets.reduce((t, x) => t + x.holdSeconds, 0), longest: Math.max(0, ...sets.map((x) => x.holdSeconds)) };
+    });
+    return { kind: 'stretch', data, values: data.map((d) => d.total), metric: 'Total hold', unit: 's' };
+  }
   if (first.type === 'strength') {
     const data = rows.map(({ s, e }) => {
       const sets = loggedSets(e);
@@ -892,9 +1061,10 @@ function historyExercises(list) {
     ['strength', 'Strength'],
     ['hiit', 'Cardio · HIIT'],
     ['endurance', 'Cardio · Endurance'],
+    ['stretch', 'Stretch'],
   ];
   return sections.map(([kind, title]) => {
-    const items = [...names.values()].filter((x) => (x.e.type === 'strength' ? 'strength' : x.e.cardioType) === kind);
+    const items = [...names.values()].filter((x) => kindOf(x.e) === kind);
     if (!items.length) return '';
     return `<div class="section-head"><h2>${title}</h2><span class="muted">${items.length}</span></div>
       ${items.map((x) => {
@@ -933,14 +1103,20 @@ function viewProgressExercise(name) {
   const ser = exerciseSeries(rows);
   const day = (s) => fmtDate(s.date, { month: 'short', day: 'numeric', year: '2-digit' });
   let table;
-  if (ser.kind === 'strength') {
+  if (ser.kind === 'stretch') {
+    table = `<table class="sets mini-table"><tr><th>Date</th><th>Holds</th><th>Longest</th><th>Total</th></tr>
+      ${ser.data.slice().reverse().map((d) => `<tr>
+        <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
+        <td class="small">${d.sets.map((x) => `${x.holdSeconds}s`).join(', ')}</td>
+        <td>${d.longest}s</td>
+        <td>${d.total}s</td></tr>`).join('')}</table>`;
+  } else if (ser.kind === 'strength') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Sets (weight×reps@RPE)</th><th>${ser.anyWeight ? 'e1RM' : 'Max'}</th><th>Vol.</th></tr>
       ${ser.data.slice().reverse().map((d) => `<tr>
         <td><a href="#/session/${d.s.id}">${day(d.s)}</a></td>
         <td class="small">${d.sets.map((x) => `${x.weight != null ? fmtNum(x.weight) : 'BW'}×${x.reps}${x.rpe != null ? '@' + fmtNum(x.rpe) : ''}`).join(', ') || '–'}</td>
         <td>${ser.anyWeight ? (d.e1 ? Math.round(d.e1) : '–') : d.maxReps}</td>
-        <td>${Math.round(d.vol)}</td></tr>`).join('')}</table>
-      <p class="hint">${ser.anyWeight ? 'Chart: estimated 1-rep max (Epley) per session.' : 'Chart: max reps per session.'}</p>`;
+        <td>${Math.round(d.vol)}</td></tr>`).join('')}</table>`;
   } else if (ser.kind === 'hiit') {
     table = `<table class="sets mini-table"><tr><th>Date</th><th>Rounds</th><th>Work/Rest</th><th>Avg HR</th></tr>
       ${rows.slice().reverse().map(({ s, e }) => `<tr><td><a href="#/session/${s.id}">${day(s)}</a></td><td>${e.roundsCompleted ?? '–'}/${e.target.rounds}</td><td>${e.target.workSeconds}s/${e.target.restSeconds}s</td><td>${e.avgHR ?? '–'}</td></tr>`).join('')}</table>`;
@@ -967,7 +1143,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Import a routine</h2></div>
     <div class="card">
-      <p class="muted">Paste routine JSON (e.g. from an AI) or choose a <code>.json</code> file. See the README for the format.</p>
       <textarea id="import-text" rows="6" placeholder='{"format":"openfit-routine","version":1,"routines":[...]}'></textarea>
       <div class="row wrap">
         <button class="btn" data-act="import-paste">Import pasted JSON</button>
@@ -978,7 +1153,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Make a routine with AI</h2></div>
     <div class="card">
-      <p class="muted">Copies a prompt that explains OpenFit's JSON format. Paste it into ChatGPT, Claude, Gemini, etc., describe the routine you want, then paste the reply above.</p>
       <div class="row wrap">
         <button class="btn" data-act="copy-prompt">📋 Copy AI prompt</button>
         <button class="btn ghost" data-act="copy-example">Copy example JSON</button>
@@ -1000,7 +1174,6 @@ function viewSettings() {
 
     <div class="section-head"><h2>Backup</h2></div>
     <div class="card">
-      <p class="muted">All data is stored only on this device. Export a backup now and then (e.g. save to Files / iCloud Drive) so you never lose your history.</p>
       <div class="row wrap">
         <button class="btn" data-act="backup">Export full backup</button>
         <label class="btn ghost file-btn">Restore backup…<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
@@ -1043,10 +1216,10 @@ async function restoreBackup(text) {
     if (data && (data.format === 'openfit-routine' || data.routines)) return importRoutinesFromText(text);
     return alert('This is not an OpenFit backup file.');
   }
-  if (!confirm(`Restore ${data.routines?.length || 0} routines and ${data.sessions?.length || 0} workouts? Items with the same id will be overwritten; everything else is kept.`)) return;
   for (const r of data.routines || []) await db.put('routines', r);
   for (const s of data.sessions || []) await db.put('sessions', s);
   if (data.settings) await db.setMeta('settings', { ...S.settings, ...data.settings });
+  if (data.activeRoutineId) await db.setMeta('activeRoutineId', data.activeRoutineId);
   await load();
   toast('Backup restored');
   render();
@@ -1057,7 +1230,7 @@ async function restoreBackup(text) {
 const actions = {
   async 'new-routine'() {
     const now = new Date().toISOString();
-    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', days: [{ id: uid(), name: 'Day 1', weekday: null, notes: '', exercises: [] }], createdAt: now, updatedAt: now };
+    const r = { id: uid(), name: 'New routine', description: '', unit: S.settings.unit || 'lb', durationWeeks: null, cycleStart: null, days: [{ id: uid(), name: 'Day 1', weekday: null, notes: '', exercises: [] }], createdAt: now, updatedAt: now };
     S.routines.push(r);
     await saveRoutine(r, true);
     go('routine/' + r.id);
@@ -1091,7 +1264,6 @@ const actions = {
   'day-del'(b) {
     const r = routineById(b.dataset.r);
     const d = r.days[+b.dataset.i];
-    if (!confirm(`Delete "${d.name}"?`)) return;
     r.days.splice(+b.dataset.i, 1);
     saveRoutine(r, true);
     render();
@@ -1113,11 +1285,39 @@ const actions = {
     await saveRoutine(routines[0], true);
     go('routine/' + routines[0].id);
   },
+  async 'routine-activate'(b) {
+    const r = routineById(b.dataset.r);
+    r.cycleStart = todayISO();
+    await db.put('routines', clone(r)); // starting isn't an edit: "last modified" stays
+    S.activeRoutineId = r.id;
+    await db.setMeta('activeRoutineId', r.id);
+    toast(`Started "${r.name}" — week 1`);
+    go('');
+    render();
+  },
+  async 'routine-reset'(b) {
+    const r = routineById(b.dataset.r);
+    r.cycleStart = todayISO();
+    await db.put('routines', clone(r));
+    toast('Week count restarted');
+    render();
+  },
+  async 'routine-end'(b) {
+    const r = routineById(b.dataset.r);
+    S.activeRoutineId = null;
+    await db.setMeta('activeRoutineId', null);
+    toast(`Ended "${r.name}" as current routine`);
+    render();
+  },
   async 'routine-del'(b) {
     const r = routineById(b.dataset.r);
-    if (!confirm(`Delete routine "${r.name}"? Logged workouts are kept.`)) return;
     S.routines = S.routines.filter((x) => x !== r);
     await db.del('routines', r.id);
+    if (isActiveRoutine(r)) {
+      S.activeRoutineId = null;
+      await db.setMeta('activeRoutineId', null);
+    }
+    toast(`Deleted "${r.name}"`);
     go('');
   },
 
@@ -1147,7 +1347,6 @@ const actions = {
   'ex-del'(b) {
     const r = routineById(b.dataset.r);
     const list = r.days.find((x) => x.id === b.dataset.d).exercises;
-    if (!confirm(`Remove "${list[+b.dataset.i].name}"?`)) return;
     list.splice(+b.dataset.i, 1);
     saveRoutine(r, true);
     render();
@@ -1179,7 +1378,7 @@ const actions = {
   },
   'draft-set-add'() {
     const last = S.draft.sets[S.draft.sets.length - 1];
-    S.draft.sets.push(last ? { ...last } : { weight: null, reps: 8, rpe: 8 });
+    S.draft.sets.push(last ? { ...last } : S.draft.type === 'stretch' ? { holdSeconds: 30 } : { weight: null, reps: 8, rpe: 8 });
     renderSheet();
   },
   'draft-set-del'(b) {
@@ -1203,7 +1402,6 @@ const actions = {
   'w-del'(b) {
     const s = currentSessionFromRoute();
     const e = s.entries[+b.dataset.i];
-    if (!confirm(`Remove "${e.name}" from this workout?`)) return;
     s.entries.splice(+b.dataset.i, 1);
     saveSession(s, true);
     render();
@@ -1213,6 +1411,13 @@ const actions = {
     const e = s.entries[+b.dataset.i];
     const last = e.sets[e.sets.length - 1];
     const ls = last ? suggestOf(last) : {};
+    if (e.type === 'stretch') {
+      const h = last ? last.holdSeconds ?? ls.holdSeconds ?? null : null;
+      e.sets.push({ holdSeconds: null, done: false, target: { holdSeconds: last?.target?.holdSeconds ?? null }, suggest: { holdSeconds: h } });
+      saveSession(s, true);
+      render();
+      return;
+    }
     e.sets.push({
       weight: null, reps: null, rpe: null, done: false,
       target: last ? { ...last.target } : { weight: null, reps: null, rpe: null },
@@ -1230,6 +1435,23 @@ const actions = {
   rest(b) {
     const e = currentSessionFromRoute().entries[+b.dataset.i];
     startTimer({ title: e.name, phases: [{ name: 'Rest', secs: e.restSeconds, kind: 'rest' }], mini: true });
+  },
+  'hold-go'(b) {
+    const s = currentSessionFromRoute();
+    const e = s.entries[+b.dataset.i];
+    const set = e.sets[+b.dataset.k];
+    const secs = set.holdSeconds ?? suggestOf(set).holdSeconds;
+    if (!(secs > 0)) return toast('Enter a hold time first');
+    startTimer({
+      title: `${e.name} · set ${+b.dataset.k + 1}`,
+      phases: [{ name: 'Get ready', secs: 5, kind: 'prep' }, { name: 'Hold', secs, kind: 'work' }],
+      onDone: () => {
+        set.holdSeconds = secs;
+        set.done = true;
+        saveSession(s, true);
+        render();
+      },
+    });
   },
   'hiit-go'(b) {
     const s = currentSessionFromRoute();
@@ -1262,27 +1484,19 @@ const actions = {
     });
   },
   'w-finish'() {
-    const s = active();
-    const done = s.entries.some(entryLogged);
-    if (!done) {
-      if (!confirm('Nothing is marked complete (✓), so nothing will be saved. End this workout?')) return;
-    } else {
-      const n = pendingCount(s);
-      if (n && !confirm(`${n} set${n === 1 ? '' : 's'}/exercise${n === 1 ? '' : 's'} not marked complete won't be saved to history. Finish workout?`)) return;
-    }
     finishWorkout();
   },
   async 'w-discard'(b) {
-    if (!confirm('Discard this workout? Nothing from it will be saved.')) return;
     S.sessions = S.sessions.filter((x) => x.id !== b.dataset.s);
     await db.del('sessions', b.dataset.s);
     await setActive(null);
+    toast('Workout discarded');
     go('');
   },
   async 'w-delete'(b) {
-    if (!confirm('Delete this workout from history?')) return;
     S.sessions = S.sessions.filter((x) => x.id !== b.dataset.s);
     await db.del('sessions', b.dataset.s);
+    toast('Workout deleted');
     go('history');
   },
 
@@ -1306,6 +1520,7 @@ const actions = {
       version: 1,
       exportedAt: new Date().toISOString(),
       settings: S.settings,
+      activeRoutineId: S.activeRoutineId,
       routines: S.routines,
       sessions: S.sessions,
     });
@@ -1314,10 +1529,9 @@ const actions = {
     downloadJSON(`openfit-routines-${todayISO()}.json`, exportRoutines(S.routines));
   },
   async wipe() {
-    if (!confirm('Erase ALL routines, workout history and settings from this device?')) return;
-    if (!confirm('Really erase everything? This cannot be undone.')) return;
     await Promise.all([db.clear('routines'), db.clear('sessions'), db.clear('meta')]);
     await load();
+    toast('Everything erased');
     go('');
     render();
   },
@@ -1366,15 +1580,17 @@ document.addEventListener('change', (e) => {
   const row = c.closest('tr');
   if (c.checked) {
     const sg = suggestOf(set);
-    for (const f of ['weight', 'reps', 'rpe']) if (set[f] == null && sg[f] != null) set[f] = sg[f];
-    if (set.reps == null) {
+    const fields = SET_FIELDS[entry.type];
+    const required = SET_REQUIRED[entry.type];
+    for (const f of fields) if (set[f] == null && sg[f] != null) set[f] = sg[f];
+    if (set[required] == null) {
       set.done = false;
       c.checked = false;
-      toast('Enter reps before ticking this set');
+      toast(entry.type === 'stretch' ? 'Enter a hold time before ticking this set' : 'Enter reps before ticking this set');
       saveSession(s);
       return;
     }
-    for (const f of ['weight', 'reps', 'rpe']) row.querySelector(`[data-bind$=".${f}"]`).value = set[f] ?? '';
+    for (const f of fields) row.querySelector(`[data-bind$=".${f}"]`).value = set[f] ?? '';
   }
   saveSession(s);
   row.classList.toggle('done', c.checked);
@@ -1407,6 +1623,12 @@ document.addEventListener('change', async (e) => {
   }
   if (e.target.id === 'import-file' || e.target.id === 'restore-file') e.target.value = '';
 });
+
+setInterval(() => {
+  const el = document.getElementById('workout-elapsed');
+  if (!el || !el.dataset.started) return;
+  el.textContent = fmtElapsed((Date.now() - new Date(el.dataset.started).getTime()) / 1000);
+}, 1000);
 
 // ------------------------------------------------------------------ boot
 

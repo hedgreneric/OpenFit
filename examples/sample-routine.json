@@ -6,6 +6,7 @@
       "name": "Push / Pull / Legs + Cardio",
       "description": "4-day split with one conditioning day.",
       "unit": "lb",
+      "durationWeeks": 8,
       "days": [
         {
           "name": "Push",
@@ -244,6 +245,36 @@
                   "rpe": 7
                 }
               ]
+            },
+            {
+              "type": "stretch",
+              "name": "Couch Stretch",
+              "equipment": "bodyweight",
+              "notes": "One set per side.",
+              "sets": [
+                {
+                  "holdSeconds": 45
+                },
+                {
+                  "holdSeconds": 45
+                }
+              ]
+            },
+            {
+              "type": "stretch",
+              "name": "Hamstring Stretch",
+              "equipment": "stretch_strap",
+              "sets": [
+                {
+                  "holdSeconds": 30
+                },
+                {
+                  "holdSeconds": 30
+                },
+                {
+                  "holdSeconds": 30
+                }
+              ]
             }
           ]
         },
@@ -267,6 +298,20 @@
               "equipment": "stationary_bike",
               "hrZone": 2,
               "durationMinutes": 40
+            },
+            {
+              "type": "stretch",
+              "name": "Pigeon Pose",
+              "equipment": "bodyweight",
+              "notes": "One set per side.",
+              "sets": [
+                {
+                  "holdSeconds": 60
+                },
+                {
+                  "holdSeconds": 60
+                }
+              ]
             }
           ]
         }
