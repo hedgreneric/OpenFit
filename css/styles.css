@@ -195,3 +195,14 @@ table.mini-table a { color: var(--accent); text-decoration: none; }
 
 /* suggestions in the workout log read as faint, italic hints */
 table.sets.log input::placeholder { font-style: italic; color: #6c7385; }
+
+/* exercise media: animation + video link */
+.ex-media { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; }
+.ex-media .vid-btn { flex: none; }
+
+/* plate calculator */
+.plate-calc { background: var(--card2); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.plate-calc label.inline { gap: 6px; }
+.plate-input { width: 64px !important; text-align: center; padding: 7px 6px; }
+.plate-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.plate-chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; font-size: 13px; font-weight: 600; }

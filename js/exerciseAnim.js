@@ -1,0 +1,304 @@
+// Per-exercise animated stick-figure icons.
+//
+// Every exercise/stretch gets its own two-pose animation (pose A <-> pose B,
+// crossfading on a loop) — the figure, limb coordinates, and equipment prop
+// are authored per exercise, not copy-pasted from a single generic icon.
+// They share one small rendering engine (figure() + prop helpers) so the
+// file stays maintainable, but the actual pose data — what you see move —
+// is unique to each movement.
+//
+// Exercise names not found here fall back to a plain default icon. Add more
+// by adding another entry to EX below (two pose objects: head/torso/legL/
+// legR/armL/armR as [[x,y],...] polylines in a 0..60 x 0..60 box, plus an
+// optional "prop" string of extra SVG markup and a "rack" string for static
+// background elements like a bar, wall, or seat rail).
+
+function pl(pts, w = 3.6) {
+  return `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+function headDot(p) {
+  return `<circle cx="${p[0]}" cy="${p[1]}" r="4.6" fill="currentColor"/>`;
+}
+function bar(p1, p2) {
+  return `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke="var(--strength)" stroke-width="5" stroke-linecap="round"/><circle cx="${p1[0]}" cy="${p1[1]}" r="4" fill="var(--strength)"/><circle cx="${p2[0]}" cy="${p2[1]}" r="4" fill="var(--strength)"/>`;
+}
+function db(...pts) {
+  return pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="3.4" fill="var(--accent)"/>`).join('');
+}
+function cable(hand, anchor) {
+  return `<line x1="${hand[0]}" y1="${hand[1]}" x2="${anchor[0]}" y2="${anchor[1]}" stroke="var(--hiit)" stroke-width="1.6" stroke-dasharray="2,2"/><circle cx="${anchor[0]}" cy="${anchor[1]}" r="2.6" fill="var(--hiit)"/>`;
+}
+function wd(p) {
+  return `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="none" stroke="var(--muted)" stroke-width="2"/>`;
+}
+
+const BASE = {
+  head: [30, 9],
+  torso: [[30, 14], [30, 33]],
+  legL: [[28, 33], [26, 46], [25, 58]],
+  legR: [[32, 33], [34, 46], [35, 58]],
+  armL: [[27, 16], [22, 24], [23, 31]],
+  armR: [[33, 16], [38, 24], [37, 31]],
+};
+
+function pose(over) {
+  return { ...BASE, ...over };
+}
+
+function renderPose(p) {
+  let s = p.rack || '';
+  s += pl(p.legL); s += pl(p.legR); s += pl(p.torso); s += pl(p.armL); s += pl(p.armR);
+  s += headDot(p.head);
+  if (p.prop) s += p.prop;
+  return s;
+}
+
+const BAR_RACK = `<line x1="8" y1="2" x2="52" y2="2" stroke="var(--muted)" stroke-width="2.5"/>`;
+
+// ---- the library --------------------------------------------------------
+
+const EX = {
+  // strength: standing upper body
+  'overhead press': {
+    A: pose({ armL: [[27, 16], [21, 25], [22, 31]], armR: [[33, 16], [39, 25], [38, 31]] }),
+    B: pose({ armL: [[27, 16], [20, 8], [22, 3]], armR: [[33, 16], [40, 8], [38, 3]] }),
+  },
+  'dumbbell shoulder press': {
+    A: pose({ armL: [[27, 16], [20, 25], [21, 31]], armR: [[33, 16], [40, 25], [39, 31]] }),
+    B: pose({ armL: [[27, 16], [19, 7], [22, 2]], armR: [[33, 16], [41, 7], [38, 2]] }),
+  },
+  'lateral raise': {
+    A: pose({ armL: [[27, 16], [25, 25], [24, 32]], armR: [[33, 16], [35, 25], [36, 32]] }),
+    B: pose({ armL: [[27, 16], [16, 15], [9, 15]], armR: [[33, 16], [44, 15], [51, 15]] }),
+  },
+  'triceps pushdown': {
+    A: pose({ armL: [[27, 16], [24, 22], [26, 27]], armR: [[33, 16], [36, 22], [34, 27]] }),
+    B: pose({ armL: [[27, 16], [24, 22], [25, 33]], armR: [[33, 16], [36, 22], [35, 33]] }),
+  },
+  'overhead triceps extension': {
+    A: pose({ armL: [[27, 16], [31, 6], [28, 13]], armR: [[33, 16], [31, 6], [30, 13]] }),
+    B: pose({ armL: [[27, 16], [29, 5], [29, 1]], armR: [[33, 16], [31, 5], [31, 1]] }),
+  },
+  'hammer curl': {
+    A: pose({ armL: [[27, 16], [25, 26], [25, 34]], armR: [[33, 16], [35, 26], [35, 34]] }),
+    B: pose({ armL: [[27, 16], [25, 26], [27, 18]], armR: [[33, 16], [35, 26], [33, 18]] }),
+  },
+  'incline dumbbell curl': {
+    A: pose({
+      torso: [[28, 17], [33, 34]], legL: [[27, 34], [22, 45], [22, 56]], legR: [[33, 34], [38, 45], [38, 56]],
+      armL: [[28, 17], [24, 28], [23, 36]], armR: [[32, 17], [38, 28], [39, 36]],
+    }),
+    B: pose({
+      torso: [[28, 17], [33, 34]], legL: [[27, 34], [22, 45], [22, 56]], legR: [[33, 34], [38, 45], [38, 56]],
+      armL: [[28, 17], [24, 28], [20, 22]], armR: [[32, 17], [38, 28], [42, 22]],
+    }),
+  },
+  'preacher curl': {
+    A: pose({ legL: [[27, 36], [20, 40], [14, 42]], legR: [[33, 36], [26, 42], [20, 44]], armL: [[29, 20], [24, 28], [22, 36]], armR: [[31, 20], [36, 28], [38, 36]] }),
+    B: pose({ legL: [[27, 36], [20, 40], [14, 42]], legR: [[33, 36], [26, 42], [20, 44]], armL: [[29, 20], [24, 28], [27, 21]], armR: [[31, 20], [36, 28], [33, 21]] }),
+  },
+  'barbell row': {
+    A: pose({ head: [19, 15], torso: [[19, 20], [30, 38]], legL: [[27, 38], [25, 48], [25, 59]], legR: [[33, 38], [35, 48], [35, 59]], armL: [[17, 21], [16, 32], [18, 40]], armR: [[23, 19], [25, 30], [27, 38]] }),
+    B: pose({ head: [19, 15], torso: [[19, 20], [30, 38]], legL: [[27, 38], [25, 48], [25, 59]], legR: [[33, 38], [35, 48], [35, 59]], armL: [[17, 21], [15, 27], [19, 29]], armR: [[23, 19], [24, 25], [27, 27]] }),
+  },
+  'seated cable row': {
+    A: pose({ head: [26, 15], torso: [[26, 20], [26, 46]], legL: [[26, 46], [36, 46], [46, 44]], legR: [[26, 46], [36, 48], [46, 46]], armL: [[24, 22], [34, 22], [46, 23]], armR: [[24, 22], [34, 22], [46, 23]], prop: cable([46, 23], [57, 20]) }),
+    B: pose({ head: [26, 15], torso: [[26, 20], [26, 46]], legL: [[26, 46], [36, 46], [46, 44]], legR: [[26, 46], [36, 48], [46, 46]], armL: [[24, 22], [16, 22], [10, 20]], armR: [[24, 22], [16, 22], [10, 20]], prop: cable([10, 20], [57, 20]) }),
+  },
+  'pallof press': {
+    A: pose({ armL: [[27, 16], [24, 22], [27, 25]], armR: [[33, 16], [36, 22], [33, 25]], prop: cable([30, 25], [2, 24]) }),
+    B: pose({ armL: [[27, 16], [24, 22], [12, 24]], armR: [[33, 16], [36, 22], [12, 24]], prop: cable([12, 24], [2, 24]) }),
+  },
+
+  // strength: bench
+  'bench press': {
+    A: pose({
+      head: [8, 40], torso: [[12, 40], [34, 40]], legL: [[34, 40], [36, 50], [30, 56]], legR: [[34, 40], [40, 50], [36, 58]],
+      armL: [[16, 40], [18, 30], [18, 22]], armR: [[22, 40], [24, 30], [24, 22]], prop: bar([18, 22], [24, 22]),
+    }),
+    B: pose({
+      head: [8, 40], torso: [[12, 40], [34, 40]], legL: [[34, 40], [36, 50], [30, 56]], legR: [[34, 40], [40, 50], [36, 58]],
+      armL: [[16, 40], [15, 34], [19, 38]], armR: [[22, 40], [21, 34], [25, 38]], prop: bar([19, 38], [25, 38]),
+    }),
+  },
+  'dumbbell bench press': {
+    A: pose({
+      head: [8, 40], torso: [[12, 40], [34, 40]], legL: [[34, 40], [36, 50], [30, 56]], legR: [[34, 40], [40, 50], [36, 58]],
+      armL: [[16, 40], [18, 30], [18, 22]], armR: [[22, 40], [24, 30], [24, 22]], prop: db([18, 22], [24, 22]),
+    }),
+    B: pose({
+      head: [8, 40], torso: [[12, 40], [34, 40]], legL: [[34, 40], [36, 50], [30, 56]], legR: [[34, 40], [40, 50], [36, 58]],
+      armL: [[16, 40], [15, 34], [19, 38]], armR: [[22, 40], [21, 34], [25, 38]], prop: db([19, 38], [25, 38]),
+    }),
+  },
+  'incline dumbbell press': {
+    A: pose({
+      head: [10, 36], torso: [[14, 38], [34, 44]], legL: [[34, 44], [38, 52], [32, 57]], legR: [[34, 44], [42, 52], [38, 58]],
+      armL: [[17, 38], [19, 28], [19, 20]], armR: [[23, 40], [25, 30], [25, 22]], prop: db([19, 20], [25, 22]),
+    }),
+    B: pose({
+      head: [10, 36], torso: [[14, 38], [34, 44]], legL: [[34, 44], [38, 52], [32, 57]], legR: [[34, 44], [42, 52], [38, 58]],
+      armL: [[17, 38], [14, 32], [18, 36]], armR: [[23, 40], [20, 34], [24, 38]], prop: db([18, 36], [24, 38]),
+    }),
+  },
+
+  // strength: hip hinge / posterior chain
+  'romanian deadlift': {
+    A: pose({ armL: [[27, 16], [26, 26], [26, 34]], armR: [[33, 16], [34, 26], [34, 34]], prop: bar([26, 34], [34, 34]) }),
+    B: pose({
+      head: [22, 10], torso: [[24, 15], [33, 33]], legL: [[30, 33], [28, 46], [27, 58]], legR: [[34, 33], [36, 46], [37, 58]],
+      armL: [[24, 15], [22, 30], [23, 46]], armR: [[33, 15], [35, 30], [34, 46]], prop: bar([23, 46], [34, 46]),
+    }),
+  },
+  'back extension': {
+    A: pose({
+      head: [17, 40], torso: [[20, 38], [32, 33]], legL: [[32, 33], [46, 32], [55, 32]], legR: [[32, 33], [46, 32], [55, 32]],
+      armL: [[24, 30], [27, 28], [30, 30]], armR: [[28, 30], [30, 28], [33, 30]], rack: `<line x1="32" y1="34" x2="60" y2="34" stroke="var(--muted)" stroke-width="2"/>`,
+    }),
+    B: pose({
+      head: [15, 31], torso: [[18, 32], [32, 33]], legL: [[32, 33], [46, 32], [55, 32]], legR: [[32, 33], [46, 32], [55, 32]],
+      armL: [[22, 29], [25, 27], [28, 29]], armR: [[26, 29], [29, 27], [32, 29]], rack: `<line x1="32" y1="34" x2="60" y2="34" stroke="var(--muted)" stroke-width="2"/>`,
+    }),
+  },
+  'bulgarian split squat': {
+    A: pose({ legL: [[28, 33], [22, 44], [20, 56]], legR: [[32, 33], [38, 40], [44, 38]], armL: [[27, 16], [25, 26], [25, 34]], armR: [[33, 16], [35, 26], [35, 34]], prop: db([25, 34], [35, 34]) }),
+    B: pose({ legL: [[28, 33], [18, 40], [18, 56]], legR: [[32, 33], [40, 46], [44, 40]], armL: [[27, 16], [25, 26], [25, 34]], armR: [[33, 16], [35, 26], [35, 34]], prop: db([25, 34], [35, 34]) }),
+  },
+
+  // strength: legs on machines
+  'leg press': {
+    A: pose({ head: [19, 16], torso: [[22, 20], [26, 36]], legL: [[26, 36], [34, 30], [42, 30]], legR: [[26, 36], [34, 32], [42, 34]], armL: [[22, 20], [18, 26], [16, 30]], armR: [[26, 20], [24, 26], [22, 30]] }),
+    B: pose({ head: [19, 16], torso: [[22, 20], [26, 36]], legL: [[26, 36], [40, 33], [54, 31]], legR: [[26, 36], [40, 35], [54, 37]], armL: [[22, 20], [18, 26], [16, 30]], armR: [[26, 20], [24, 26], [22, 30]] }),
+  },
+  'leg extension': {
+    A: pose({ legL: [[30, 33], [24, 40], [22, 50]], legR: [[30, 33], [36, 40], [38, 50]], armL: [[27, 16], [24, 22], [23, 28]], armR: [[33, 16], [36, 22], [37, 28]] }),
+    B: pose({ legL: [[30, 33], [24, 40], [36, 36]], legR: [[30, 33], [36, 40], [48, 36]], armL: [[27, 16], [24, 22], [23, 28]], armR: [[33, 16], [36, 22], [37, 28]] }),
+  },
+  'seated leg curl': {
+    A: pose({ legL: [[30, 33], [24, 40], [36, 36]], legR: [[30, 33], [36, 40], [48, 36]], armL: [[27, 16], [24, 22], [23, 28]], armR: [[33, 16], [36, 22], [37, 28]] }),
+    B: pose({ legL: [[30, 33], [24, 40], [22, 50]], legR: [[30, 33], [36, 40], [38, 50]], armL: [[27, 16], [24, 22], [23, 28]], armR: [[33, 16], [36, 22], [37, 28]] }),
+  },
+
+  // strength: hanging
+  'pull-up': {
+    A: pose({ head: [30, 19], torso: [[30, 19], [30, 38]], legL: [[29, 38], [27, 48], [26, 58]], legR: [[31, 38], [33, 48], [34, 58]], armL: [[27, 16], [23, 10], [22, 2]], armR: [[33, 16], [37, 10], [38, 2]], rack: BAR_RACK }),
+    B: pose({ head: [30, 8], torso: [[30, 8], [30, 27]], legL: [[29, 27], [27, 40], [26, 52]], legR: [[31, 27], [33, 40], [34, 52]], armL: [[27, 8], [22, 5], [22, 2]], armR: [[33, 8], [38, 5], [38, 2]], rack: BAR_RACK }),
+  },
+  'hanging leg raise': {
+    A: pose({ torso: [[30, 16], [30, 35]], legL: [[29, 35], [28, 47], [27, 59]], legR: [[31, 35], [32, 47], [33, 59]], armL: [[27, 16], [23, 8], [22, 2]], armR: [[33, 16], [37, 8], [38, 2]], rack: BAR_RACK }),
+    B: pose({ torso: [[30, 16], [30, 35]], legL: [[29, 35], [40, 33], [52, 33]], legR: [[31, 35], [42, 36], [54, 36]], armL: [[27, 16], [23, 8], [22, 2]], armR: [[33, 16], [37, 8], [38, 2]], rack: BAR_RACK }),
+  },
+
+  // core
+  'ab wheel rollout': {
+    A: pose({ head: [29, 17], torso: [[30, 22], [31, 36]], legL: [[31, 36], [29, 50], [22, 52]], legR: [[31, 36], [33, 50], [26, 52]], armL: [[28, 24], [27, 32], [26, 38]], armR: [[32, 24], [31, 32], [30, 38]], prop: wd([26, 38]) }),
+    B: pose({ head: [9, 33], torso: [[12, 34], [30, 37]], legL: [[30, 37], [29, 50], [22, 52]], legR: [[30, 37], [33, 50], [26, 52]], armL: [[14, 32], [9, 34], [4, 36]], armR: [[16, 33], [10, 35], [5, 37]], prop: wd([4, 36]) }),
+  },
+  'plank': {
+    A: pose({ head: [10, 30], torso: [[12, 30], [34, 32]], legL: [[34, 32], [46, 32], [56, 31]], legR: [[34, 32], [46, 33], [56, 34]], armL: [[16, 30], [14, 36], [20, 37]], armR: [[18, 31], [16, 36], [22, 37]] }),
+    B: pose({ head: [10, 29], torso: [[12, 29], [34, 31]], legL: [[34, 31], [46, 32], [56, 31]], legR: [[34, 31], [46, 33], [56, 34]], armL: [[16, 29], [14, 36], [20, 37]], armR: [[18, 30], [16, 36], [22, 37]] }),
+  },
+  'side plank': {
+    A: pose({ head: [14, 22], torso: [[16, 22], [38, 24]], legL: [[38, 24], [50, 24], [60, 23]], legR: [[38, 24], [50, 24], [60, 23]], armL: [[20, 22], [20, 30], [24, 33]], armR: [[24, 20], [20, 14], [16, 9]] }),
+    B: pose({ head: [14, 20], torso: [[16, 20], [38, 22]], legL: [[38, 22], [50, 24], [60, 23]], legR: [[38, 22], [50, 24], [60, 23]], armL: [[20, 20], [20, 28], [24, 31]], armR: [[24, 18], [20, 12], [16, 7]] }),
+  },
+  'dead bug': {
+    A: pose({ head: [14, 34], torso: [[16, 34], [34, 34]], legL: [[34, 34], [46, 34], [57, 33]], legR: [[34, 34], [34, 26], [30, 22]], armL: [[20, 35], [22, 30], [26, 31]], armR: [[20, 33], [16, 26], [13, 20]] }),
+    B: pose({ head: [14, 34], torso: [[16, 34], [34, 34]], legL: [[34, 34], [34, 26], [38, 22]], legR: [[34, 34], [46, 34], [57, 35]], armL: [[20, 33], [16, 26], [13, 20]], armR: [[20, 35], [22, 30], [26, 31]] }),
+  },
+  'v-up': {
+    A: pose({ head: [12, 34], torso: [[14, 34], [34, 34]], legL: [[34, 34], [46, 34], [58, 34]], legR: [[34, 34], [46, 34], [58, 34]], armL: [[14, 33], [8, 30], [4, 26]], armR: [[14, 33], [8, 30], [4, 26]] }),
+    B: pose({ head: [20, 22], torso: [[20, 24], [32, 27]], legL: [[32, 27], [36, 20], [40, 14]], legR: [[32, 27], [36, 20], [40, 14]], armL: [[20, 23], [26, 20], [32, 18]], armR: [[20, 23], [26, 20], [32, 18]] }),
+  },
+  'flutter kicks': {
+    A: pose({ head: [14, 30], torso: [[16, 30], [34, 32]], legL: [[34, 32], [44, 26], [54, 24]], legR: [[34, 32], [42, 36], [52, 40]], armL: [[18, 30], [18, 34], [20, 36]], armR: [[18, 30], [18, 34], [20, 36]] }),
+    B: pose({ head: [14, 30], torso: [[16, 30], [34, 32]], legL: [[34, 32], [42, 36], [52, 40]], legR: [[34, 32], [44, 26], [54, 24]], armL: [[18, 30], [18, 34], [20, 36]], armR: [[18, 30], [18, 34], [20, 36]] }),
+  },
+  'lying leg raise': {
+    A: pose({ head: [14, 32], torso: [[16, 32], [34, 33]], legL: [[34, 33], [44, 34], [55, 34]], legR: [[34, 33], [44, 34], [55, 34]], armL: [[18, 32], [18, 36], [20, 38]], armR: [[18, 32], [18, 36], [20, 38]] }),
+    B: pose({ head: [14, 32], torso: [[16, 32], [34, 33]], legL: [[34, 33], [36, 24], [37, 14]], legR: [[34, 33], [36, 24], [37, 14]], armL: [[18, 32], [18, 36], [20, 38]], armR: [[18, 32], [18, 36], [20, 38]] }),
+  },
+  'russian twist': {
+    A: pose({ head: [30, 20], torso: [[30, 20], [30, 36]], legL: [[30, 36], [24, 38], [20, 32]], legR: [[30, 36], [36, 38], [40, 32]], armL: [[27, 22], [22, 27], [18, 31]], armR: [[33, 22], [28, 27], [18, 31]], prop: db([18, 31]) }),
+    B: pose({ head: [30, 20], torso: [[30, 20], [30, 36]], legL: [[30, 36], [24, 38], [20, 32]], legR: [[30, 36], [36, 38], [40, 32]], armL: [[27, 22], [32, 27], [42, 31]], armR: [[33, 22], [38, 27], [42, 31]], prop: db([42, 31]) }),
+  },
+  'mountain climbers': {
+    A: pose({ head: [10, 26], torso: [[12, 26], [34, 28]], legL: [[34, 28], [30, 30], [24, 27]], legR: [[34, 28], [46, 28], [57, 27]], armL: [[14, 25], [13, 31], [13, 36]], armR: [[14, 25], [13, 31], [13, 36]] }),
+    B: pose({ head: [10, 26], torso: [[12, 26], [34, 28]], legL: [[34, 28], [46, 28], [57, 27]], legR: [[34, 28], [30, 30], [24, 27]], armL: [[14, 25], [13, 31], [13, 36]], armR: [[14, 25], [13, 31], [13, 36]] }),
+  },
+  'cable crunch': {
+    A: pose({ head: [29, 15], torso: [[30, 20], [31, 40]], legL: [[31, 40], [28, 52], [20, 54]], legR: [[31, 40], [34, 52], [26, 54]], armL: [[27, 18], [24, 12], [28, 10]], armR: [[33, 18], [36, 12], [32, 10]], prop: cable([28, 10], [30, 1]) }),
+    B: pose({ head: [23, 33], torso: [[26, 30], [31, 40]], legL: [[31, 40], [28, 52], [20, 54]], legR: [[31, 40], [34, 52], [26, 54]], armL: [[25, 25], [22, 22], [25, 21]], armR: [[29, 25], [32, 22], [29, 21]], prop: cable([25, 21], [30, 1]) }),
+  },
+
+  // stretches — gentle hold with a subtle bob rather than a full rep
+  'hip flexor stretch': {
+    A: pose({ head: [29, 9], torso: [[30, 14], [29, 34]], legL: [[29, 34], [22, 40], [16, 42]], legR: [[31, 34], [36, 46], [44, 50]], armL: [[27, 16], [23, 26], [19, 38]], armR: [[33, 16], [29, 26], [25, 38]] }),
+    B: pose({ head: [30, 9], torso: [[31, 14], [30, 34]], legL: [[30, 34], [22, 40], [16, 42]], legR: [[32, 34], [36, 46], [45, 51]], armL: [[27, 16], [23, 26], [19, 38]], armR: [[33, 16], [29, 26], [25, 38]] }),
+  },
+  'hamstring stretch': {
+    A: pose({ head: [29, 11], torso: [[30, 16], [29, 32]], legL: [[29, 32], [22, 38], [14, 38]], legR: [[31, 32], [33, 46], [34, 58]], armL: [[27, 17], [22, 26], [16, 34]], armR: [[31, 17], [26, 26], [18, 35]] }),
+    B: pose({ head: [24, 19], torso: [[26, 22], [29, 32]], legL: [[29, 32], [22, 38], [14, 38]], legR: [[31, 32], [33, 46], [34, 58]], armL: [[23, 20], [19, 28], [15, 36]], armR: [[27, 20], [21, 29], [16, 37]] }),
+  },
+  'shoulder cross-body stretch': {
+    A: pose({ armR: [[33, 16], [28, 19], [22, 20]], armL: [[27, 16], [23, 19], [20, 21]] }),
+    B: pose({ head: [29, 9], armR: [[33, 16], [26, 18], [18, 18]], armL: [[27, 16], [21, 18], [17, 19]] }),
+  },
+  "child's pose": {
+    A: pose({ head: [10, 41], torso: [[31, 40], [14, 42]], legL: [[31, 40], [26, 50], [18, 52]], legR: [[31, 40], [34, 50], [24, 52]], armL: [[20, 41], [12, 40], [4, 39]], armR: [[20, 42], [12, 41], [4, 40]] }),
+    B: pose({ head: [10, 42], torso: [[31, 41], [14, 43]], legL: [[31, 41], [26, 50], [18, 52]], legR: [[31, 41], [34, 50], [24, 52]], armL: [[20, 42], [12, 41], [4, 40]], armR: [[20, 43], [12, 42], [4, 41]] }),
+  },
+  'calf stretch': {
+    A: pose({ head: [26, 11], torso: [[30, 16], [27, 34]], legL: [[27, 34], [20, 42], [14, 44]], legR: [[29, 34], [38, 46], [46, 58]], armL: [[24, 18], [16, 20], [8, 20]], armR: [[27, 17], [18, 19], [9, 21]], rack: `<line x1="6" y1="2" x2="6" y2="58" stroke="var(--line)" stroke-width="2"/>` }),
+    B: pose({ head: [25, 11], torso: [[29, 16], [26, 34]], legL: [[26, 34], [19, 42], [13, 44]], legR: [[28, 34], [38, 46], [46, 58]], armL: [[23, 18], [15, 20], [7, 20]], armR: [[26, 17], [17, 19], [8, 21]], rack: `<line x1="6" y1="2" x2="6" y2="58" stroke="var(--line)" stroke-width="2"/>` }),
+  },
+
+  // cardio
+  'rowing intervals': {
+    A: pose({ head: [24, 16], torso: [[26, 20], [22, 34]], legL: [[22, 34], [30, 30], [38, 28]], legR: [[22, 34], [30, 30], [38, 28]], armL: [[24, 21], [32, 22], [42, 21]], armR: [[24, 21], [32, 22], [42, 21]], prop: cable([42, 21], [56, 30]), rack: `<line x1="18" y1="34" x2="52" y2="32" stroke="var(--muted)" stroke-width="2"/>` }),
+    B: pose({ head: [29, 14], torso: [[28, 18], [22, 34]], legL: [[22, 34], [34, 33], [48, 31]], legR: [[22, 34], [34, 33], [48, 31]], armL: [[26, 19], [20, 20], [14, 19]], armR: [[26, 19], [20, 20], [14, 19]], prop: cable([14, 19], [56, 30]), rack: `<line x1="18" y1="34" x2="52" y2="32" stroke="var(--muted)" stroke-width="2"/>` }),
+  },
+};
+EX['zone 2 row'] = EX['rowing intervals'];
+
+const FALLBACK = {
+  A: pose({ armL: [[27, 16], [23, 25], [22, 32]], armR: [[33, 16], [37, 25], [38, 32]] }),
+  B: pose({ armL: [[27, 16], [22, 24], [23, 16]], armR: [[33, 16], [38, 24], [37, 16]] }),
+};
+
+function norm(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+let injected = false;
+function ensureCSS() {
+  if (injected) return;
+  injected = true;
+  const s = document.createElement('style');
+  s.textContent = `
+    .ex-anim { width: 52px; height: 52px; flex: none; }
+    .ex-anim svg { width: 100%; height: 100%; color: var(--text); overflow: visible; }
+    .ex-anim .f1 { animation: exFadeA 1.8s ease-in-out infinite; }
+    .ex-anim .f2 { animation: exFadeB 1.8s ease-in-out infinite; }
+    @keyframes exFadeA { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+    @keyframes exFadeB { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+  `;
+  document.head.appendChild(s);
+}
+
+// Returns an HTML string for the small looping animation for this exercise.
+export function exerciseAnim(name) {
+  ensureCSS();
+  const entry = EX[norm(name)] || FALLBACK;
+  return `<div class="ex-anim"><svg viewBox="0 0 60 60"><g class="f1">${renderPose(entry.A)}</g><g class="f2">${renderPose(entry.B)}</g></svg></div>`;
+}
+
+export function hasAnim(name) {
+  return !!EX[norm(name)];
+}
+
+// A YouTube search link — not a specific picked video — so it always
+// resolves to something relevant without risking a stale/broken link.
+export function videoSearchUrl(name) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(String(name || '') + ' exercise tutorial')}`;
+}
