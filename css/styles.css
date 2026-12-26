@@ -68,7 +68,7 @@ code { background: var(--card2); padding: 1px 5px; border-radius: 5px; font-size
 .btn {
   appearance: none; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600;
   padding: 11px 16px; border-radius: 11px; cursor: pointer; text-decoration: none; display: inline-flex;
-  align-items: center; justify-content: center; gap: 6px; flex: 0 1 auto; text-align: center;
+  align-items: center; justify-content: center; gap: 6px; flex: 0 1 auto; text-align: center; margin: 0;
 }
 .btn:active { transform: scale(0.98); opacity: 0.9; }
 .btn.ghost { background: var(--card2); color: var(--text); }
@@ -89,6 +89,7 @@ input, select, textarea {
   display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: var(--text);
   background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px;
 }
+input[hidden] { display: none; }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 input::placeholder, textarea::placeholder { color: #6c7385; }
