@@ -5,20 +5,39 @@ import { esc, fmtSeconds } from './ui.js';
 
 let audioCtx;
 let wakeLock;
+let lockPending = false;
 let state = null; // { title, phases:[{name, secs, kind}], idx, endAt, pausedLeft, mini, onDone }
 let tick;
 
+// iOS can leave an AudioContext 'interrupted', or silently dead, after the app
+// is backgrounded or another app takes over audio. So each new timer gets a
+// fresh one, created inside the tap that started it.
+function openAudio(fresh = false) {
+  try {
+    // 'ambient' plays on top of the user's music instead of pausing it.
+    if (navigator.audioSession) navigator.audioSession.type = 'ambient';
+    if (fresh && audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+  } catch {}
+}
+
+// Square waves at full volume, so the beeps cut through music.
 function beep(freq = 880, ms = 160, times = 1) {
   try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    openAudio();
     for (let i = 0; i < times; i++) {
       const t0 = audioCtx.currentTime + i * (ms / 1000 + 0.08);
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
+      o.type = 'square';
       o.frequency.value = freq;
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.4, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(1, t0 + 0.01);
+      g.gain.setValueAtTime(1, t0 + (ms / 1000) * 0.8);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
       o.connect(g).connect(audioCtx.destination);
       o.start(t0);
@@ -28,16 +47,27 @@ function beep(freq = 880, ms = 160, times = 1) {
   if (navigator.vibrate) navigator.vibrate(200);
 }
 
+// Keep the screen on while a timer is up: iOS suspends the page, and its
+// sound, once the phone locks.
 async function lockScreen(on) {
   try {
-    if (on && 'wakeLock' in navigator && !wakeLock) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => (wakeLock = null));
-    } else if (!on && wakeLock) {
-      await wakeLock.release();
+    if (!on) {
+      const held = wakeLock;
       wakeLock = null;
+      if (held) await held.release();
+    } else if ('wakeLock' in navigator && !wakeLock && !lockPending) {
+      lockPending = true;
+      const lock = await navigator.wakeLock.request('screen');
+      lockPending = false;
+      if (!state) return await lock.release(); // timer ended while we waited
+      wakeLock = lock;
+      lock.addEventListener('release', () => {
+        if (wakeLock === lock) wakeLock = null;
+      });
     }
-  } catch {}
+  } catch {
+    lockPending = false;
+  }
 }
 
 function el() {
@@ -108,7 +138,7 @@ function advance() {
   state.idx++;
   state.lastCount = null;
   if (state.idx >= state.phases.length) {
-    beep(990, 220, 3);
+    beep(990, 250, 5);
     const done = state.onDone;
     stop();
     if (done) done();
@@ -125,8 +155,9 @@ export function startTimer({ title, phases, mini = false, onDone }) {
   if (!phases.length) return;
   clearInterval(tick);
   state = { title, phases, idx: 0, endAt: Date.now() + phases[0].secs * 1000, pausedLeft: null, mini, onDone };
+  openAudio(true);
   beep(mini ? 520 : 990, 120);
-  if (!mini) lockScreen(true);
+  lockScreen(true);
   render();
   tick = setInterval(step, 250);
 }
@@ -163,5 +194,15 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state && !state.mini) lockScreen(true);
+  if (document.visibilityState === 'visible' && state) {
+    openAudio();
+    lockScreen(true);
+  }
+});
+
+// iOS may only let audio or the wake lock restart from a tap.
+document.addEventListener('pointerup', () => {
+  if (!state) return;
+  openAudio();
+  lockScreen(true);
 });
