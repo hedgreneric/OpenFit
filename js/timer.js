@@ -138,7 +138,7 @@ function advance() {
   state.idx++;
   state.lastCount = null;
   if (state.idx >= state.phases.length) {
-    beep(990, 250, 5);
+    beep(990, 220, 3);
     const done = state.onDone;
     stop();
     if (done) done();
