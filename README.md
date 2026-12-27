@@ -45,8 +45,8 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 ### Timers, sound and the screen
 
 - Timer beeps play **over your music** without pausing it.
-- The beeps follow the iPhone's **Ring/Silent switch** (or Silent mode on the Action button). With the phone on silent you won't hear them.
-- The screen **stays on** while any timer is up, including the rest timer. This needs iOS 18.4 or newer for the home-screen app. If you lock the phone yourself or switch to another app, the beeps can't play until you come back.
+- On iPhone, the beeps follow the **Ring/Silent switch** (or Silent mode on the Action button), so silent mode mutes them. On Android, check that your **media volume** is up.
+- The screen **stays on** while any timer is up, including the rest timer. On iPhone this needs iOS 18.4 or newer for the home-screen app. If you lock the phone yourself or switch to another app, the beeps can't play until you come back.
 
 ### Current routine and week limit
 
