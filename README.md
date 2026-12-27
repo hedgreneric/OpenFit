@@ -42,6 +42,12 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 | **History** | **Routines** tab: past workouts grouped by routine and week. Tap one to view or edit it. **Exercises** tab: every exercise ever logged, with its progression. Tap one for the full session-by-session table. |
 | **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
 
+### Timers, sound and the screen
+
+- Timer beeps play **over your music** without pausing it.
+- On iPhone, the beeps follow the **Ring/Silent switch** (or Silent mode on the Action button), so silent mode mutes them. On Android, check that your **media volume** is up.
+- The screen **stays on** while any timer is up, including the rest timer. On iPhone this needs iOS 18.4 or newer for the home-screen app. If you lock the phone yourself or switch to another app, the beeps can't play until you come back.
+
 ### Current routine and week limit
 
 - **▶ Start routine** makes a routine your current program and starts its week clock today (week 1). Only one routine can be current. Starting another asks first, then the old one becomes inactive (its history is kept).
