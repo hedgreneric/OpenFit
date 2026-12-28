@@ -2,8 +2,8 @@
 
 A private, offline workout tracker that installs on your iPhone as an app (a PWA). You build your own routines, log every workout, and keep weeks of history. **All data stays on your phone.** No account, no server, no tracking.
 
-- **One current routine at a time**, with an optional **week limit**: tap **▶ Start routine** to make it your current program. It sits at the top of Home, highlighted in blue, with a "Week 3 of 8" tag, or an **over-limit** tag once you pass the limit (it stays fully usable).
-- **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix. Each day can be tied to a day of the week, and the Home screen suggests **today's** workout.
+- **One active routine at a time**, with an optional **week limit**: open a routine and tap **Set as Active Routine**. Its workouts then drive the Today tab. It shows a "Week 3 of 8" tag, or an **over-limit** tag once you pass the limit (it stays fully usable).
+- **Routines → Days → Exercises.** Build any program: PPL, upper/lower, 5/3/1, a running plan, or a mix. Each day can be tied to a day of the week, and the Today tab shows **today's** workout.
 - **Four exercise formats**, mixed freely on any day:
   - **Strength**: a group of sets, each with **weight, reps and RPE**.
   - **Cardio · HIIT**: **high-intensity time, rest time, number of rounds**, with a built-in interval timer.
@@ -11,7 +11,7 @@ A private, offline workout tracker that installs on your iPhone as an app (a PWA
   - **Stretch**: a group of sets, each with **how long to hold the stretch**, with a ▶ hold timer per set.
 - **Equipment library**: rack/barbell, dumbbells, cable machine, pull-up bar, dip station, leg extension, leg curl, back extension, medicine ball, kettlebells, leg press, Smith machine, and more. Cardio covers the stationary bike, treadmill, rowing machine, elliptical, stair climber, air bike, ski erg, jump rope and outdoor.
 - **Workout logging**: every set's weight, reps and RPE are editable each workout. Suggestions show faintly (weight from your history, reps/RPE from your routine). Type to override, tick ✓ to log; a blank field takes the suggestion. **Only ticked sets are saved to history.** A rest timer starts when you tick off a set.
-- **History** has two tabs. **Routines** shows past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT), minutes (endurance) or total hold time (stretch), your best, the change since you started, and a chart.
+- **Progress** shows your workout-day streak, weekly goal and history. **Workouts** lists past workouts grouped by routine, then by week of that routine. **Exercises** lists every exercise you've ever done, one card each, with its progression: est. 1RM (strength), rounds (HIIT), minutes (endurance) or total hold time (stretch), your best, the change since you started, and a chart.
 - **JSON import/export** of routines, plus a **"Copy AI prompt"** button so any LLM can write routines for you.
 - **Full backup / restore** to a single JSON file.
 
@@ -37,10 +37,16 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 
 | Tab | What it does |
 | --- | --- |
-| **🏠 Home** | Your **current routine** first (highlighted in blue), then the rest, most recently modified first, each with its days, weekdays, week-limit tag and **last-modified date**. The current routine has a **Today: ‹day›** button when a day is scheduled for today, otherwise **Start ‹next day›** (it rotates through the days). Other routines have **▶ Start routine**. Tap a routine to edit it, or a day to edit its exercises and weekday. |
-| **Workout** | The workout in progress. See [Logging a workout](#logging-a-workout). HIIT and endurance cards have a **▶ Start timer** button. Everything autosaves, so you can close the app mid-workout and come back. |
-| **History** | **Routines** tab: past workouts grouped by routine and week. Tap one to view or edit it. **Exercises** tab: every exercise ever logged, with its progression. Tap one for the full session-by-session table. |
-| **Settings** | Import routines (paste or file), **📋 Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), backup/restore, erase. |
+| **Today** | Today's workout from your **active routine**, with **Start Workout** (or **Resume Workout** if one is in progress). On a rest day it shows the next one. Below it: the routine's other days and your week. |
+| **Workouts** | Every routine, active one first. Tap a routine to see its days and their exercises, set it as active, or edit it. Tap a day to edit its exercises and weekday. |
+| **Progress** | Current streak, weekly goal, and history by workout or by exercise. Tap a workout to view or edit it, or an exercise for its full session-by-session table. |
+| **Settings** (gear, top right) | Import routines (paste or file), **Copy AI prompt**, weight unit (lb/kg), max HR (shows bpm for zones), weekly goal, backup/restore, erase. |
+
+While a workout is in progress, everything autosaves, so you can close the app and come back. See [Logging a workout](#logging-a-workout).
+
+### Streak
+
+The streak counts workout days in a row. A day counts once you finish a workout with at least one set (or cardio) ticked. Rest days don't break it; missing a day your routine has scheduled does. If the routine's days have no weekdays set, there are no known rest days, so any day off ends the streak.
 
 ### Timers, sound and the screen
 
@@ -48,14 +54,14 @@ After you change the code, bump `CACHE` in [`sw.js`](sw.js) (e.g. `openfit-v2`) 
 - On iPhone, the beeps follow the **Ring/Silent switch** (or Silent mode on the Action button), so silent mode mutes them. On Android, check that your **media volume** is up.
 - The screen **stays on** while any timer is up, including the rest timer. On iPhone this needs iOS 18.4 or newer for the home-screen app. If you lock the phone yourself or switch to another app, the beeps can't play until you come back.
 
-### Current routine and week limit
+### Active routine and week limit
 
-- **▶ Start routine** makes a routine your current program and starts its week clock today (week 1). Only one routine can be current. Starting another asks first, then the old one becomes inactive (its history is kept).
-- **Week limit** (routine page → *Program length*, or `durationWeeks` in JSON): how many weeks to run the program. Blank / `null` means no limit.
-- Home shows **Week N of M** on the current routine. Once you're past the limit it shows **Over M-week limit · week N** in amber. You can keep using it as long as you like.
+- **Set as Active Routine** makes a routine your current program and starts its week clock today (week 1). Only one routine can be active; setting another replaces it (its history is kept).
+- **Week limit** (routine page → *Edit routine*, or `durationWeeks` in JSON): how many weeks to run the program. Blank / `null` means no limit.
+- The active routine shows **Week N of M**. Once you're past the limit it shows **Over M-week limit · week N** in amber. You can keep using it as long as you like.
 - Changing the limit mid-way keeps the routine's start date and just re-checks against the new limit (e.g. week 6 of a 4-week limit becomes week 6 of 8 if you raise it to 8).
-- **↺ Restart week count** (routine page) sets the start to today, so you're back to week 1. **End routine** makes it inactive without starting another.
-- You can still open any routine and start a single day from it, current or not.
+- **Restart week count** (routine page) sets the start to today, so you're back to week 1. **Stop following** makes it inactive without starting another.
+- You can still open any routine and start a single day from it, active or not.
 
 ### Logging a workout
 
@@ -69,9 +75,9 @@ Each set has empty **weight / reps / RPE** boxes showing faint, italic **suggest
 - **Type a value** to override the suggestion for that set.
 - **Tick ✓** when the set is done. Any field you left blank takes the suggestion, so if you did exactly what was suggested, just tick.
 - **Unticked sets are not saved.** When you tap **Finish workout**, sets without ✓ (and cardio not marked **Done**) are dropped, and you're told how many. A workout with nothing ticked isn't saved at all.
-- Ticked sets feed **History → Exercises** (your progression per exercise) and next workout's suggestions. They also feed the "Last (date): …" line shown on each exercise.
+- Ticked sets feed **Progress → Exercises** (your progression per exercise) and next workout's suggestions. They also feed the "Last (date): …" line shown on each exercise.
 - Cardio works the same way: tick **Done** and a blank *Rounds done* / *Minutes* takes the target.
-- Stretches work like strength sets with one field, **Hold (sec)**. The suggestion is the routine's hold time (or last time's). Tap **▶ Hold** for a 5-second get-ready plus a countdown that ticks the set when it ends, or tick ✓ yourself.
+- Stretches work like strength sets with one field, **Hold (sec)**. The suggestion is the routine's hold time (or last time's). Tap **Hold** for a 5-second get-ready plus a countdown that ticks the set when it ends, or tick ✓ yourself.
 
 Ways to add a routine: **New routine** (build it in the app), **Import** a JSON file, paste JSON, or **Load sample** to see an example.
 

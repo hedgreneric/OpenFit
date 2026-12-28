@@ -1,6 +1,6 @@
 // Service worker: caches the app shell so OpenFit works fully offline.
 // Bump CACHE when you change any file so phones pick up the new version.
-const CACHE = 'openfit-v9';
+const CACHE = 'openfit-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,15 @@ const ASSETS = [
   './js/ui.js',
   './js/timer.js',
   './js/exerciseMedia.js',
+  './js/stats.js',
+  './fonts/inter.woff2',
+  './fonts/barlow-condensed.woff2',
+  './fonts/barlow-condensed-italic.woff2',
+  './images/hero.webp',
+  './images/upper.webp',
+  './images/lower.webp',
+  './images/core.webp',
+  './images/cardio.webp',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',

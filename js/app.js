@@ -1,7 +1,8 @@
 import { db, uid, requestPersistence } from './db.js';
 import { STRENGTH_EQUIPMENT, CARDIO_EQUIPMENT, STRETCH_EQUIPMENT, HR_ZONES, equipmentName, hrZoneLabel } from './catalog.js';
 import { parseRoutineJSON, exportRoutines, LLM_PROMPT, EXAMPLE, WEEKDAYS } from './schema.js';
-import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown } from './ui.js';
+import { esc, toast, copyText, downloadJSON, readFileText, fmtSeconds, fmtElapsed, fmtNum, todayISO, fmtDate, weekStart, plateBreakdown, icon } from './ui.js';
+import { countStreak, addDays, weekdayIndex } from './stats.js';
 import { startTimer, hiitPhases } from './timer.js';
 import { videoSearchUrl, muscleDiagram } from './exerciseMedia.js';
 
@@ -10,12 +11,14 @@ import { videoSearchUrl, muscleDiagram } from './exerciseMedia.js';
 const S = {
   routines: [],
   sessions: [],
-  settings: { unit: 'lb', maxHR: null },
+  settings: { unit: 'lb', maxHR: null, goal: null }, // goal: workouts per week (null = match the active routine)
   activeId: null,
   activeRoutineId: null, // the one routine currently being run (week clock running)
   draft: null, // exercise being edited in the sheet
   sheet: null, // { onSave }
   importErrors: [],
+  weekDay: null, // day picked in the weekly strip
+  settingsBack: '#/', // where Settings' back link goes
   plateOpen: new Set(), // exercise ids with the plate calculator expanded
   plateCalc: {}, // exercise id -> { bar, target } (not persisted — UI only)
 };
@@ -145,7 +148,11 @@ function render() {
   const [view, a, b, c] = route();
   scopes = {};
   let html;
+  if (view !== 'settings') S.settingsBack = location.hash || '#/';
   switch (view) {
+    case 'workouts':
+      html = viewWorkouts();
+      break;
     case 'routine':
       html = b === 'day' ? viewDay(a, c) : viewRoutine(a);
       break;
@@ -156,21 +163,25 @@ function render() {
       html = viewWorkout(a);
       break;
     case 'history':
-      html = viewHistory(a === 'exercises' ? 'exercises' : 'routines');
+      html = viewProgress(a === 'exercises' ? 'exercises' : 'routines');
       break;
     case 'progress':
-      html = a ? viewProgressExercise(a) : viewHistory('exercises');
+      html = a ? viewProgressExercise(a) : viewProgress('routines');
       break;
     case 'settings':
       html = viewSettings();
       break;
     default:
-      html = viewHome();
+      html = viewToday();
   }
   main().innerHTML = html;
-  const tab = view === 'session' || view === 'progress' ? 'history' : view === 'routine' || !view ? 'home' : view;
-  document.querySelectorAll('.tabbar a').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  document.querySelector('.tabbar [data-tab="workout"]').classList.toggle('live', !!S.activeId);
+  const tab = { workouts: 'workouts', routine: 'workouts', session: 'progress', history: 'progress', progress: 'progress', settings: 'settings' }[view] || 'today';
+  document.querySelectorAll('[data-tab]').forEach((t) => {
+    t.classList.toggle('on', t.dataset.tab === tab);
+    if (t.dataset.tab === tab) t.setAttribute('aria-current', 'page');
+    else t.removeAttribute('aria-current');
+  });
+  document.querySelector('.tabbar [data-tab="today"]').classList.toggle('live', !!S.activeId);
 }
 function showRoute() {
   render();
@@ -272,7 +283,7 @@ function exerciseMedia(ex) {
   return `
     <div class="ex-media">
       ${muscleDiagram(ex.name)}
-      <a class="btn small ghost vid-btn" href="${videoSearchUrl(ex.name)}" target="_blank" rel="noopener">▶ Watch video</a>
+      <a class="btn small ghost vid-btn" href="${videoSearchUrl(ex.name)}" target="_blank" rel="noopener">${icon('play', 14)} Watch video</a>
     </div>`;
 }
 
@@ -280,14 +291,160 @@ function todayWeekday() {
   return WEEKDAYS[(new Date().getDay() + 6) % 7];
 }
 
-// Suggest the day scheduled for today; otherwise the next one in rotation.
+// Suggest the day scheduled for today; otherwise the next one coming up (if
+// every day has a weekday) or the next one in rotation.
 function nextDayFor(r) {
   const today = r.days.find((d) => d.weekday === todayWeekday());
   if (today) return today;
+  if (r.days.length && r.days.every((d) => d.weekday)) {
+    const now = WEEKDAYS.indexOf(todayWeekday());
+    const wait = (d) => (WEEKDAYS.indexOf(d.weekday) - now + 7) % 7;
+    return [...r.days].sort((a, b) => wait(a) - wait(b))[0];
+  }
   const last = S.sessions.find((s) => s.routineId === r.id && s.finishedAt);
   if (!last) return r.days[0];
   const i = r.days.findIndex((d) => d.id === last.dayId);
   return r.days[(i + 1) % r.days.length] || r.days[0];
+}
+
+// --------------------------------------------------- shared page pieces
+
+function pageHead(eyebrow, title, sub = '') {
+  return `<header class="page-head">
+    <p class="eyebrow">${esc(eyebrow)}</p>
+    <h1><span id="page-title">${esc(title)}</span><span class="dot">.</span></h1>
+    ${sub ? `<p class="lede">${sub}</p>` : ''}
+  </header>`;
+}
+function backLink(href, label) {
+  return `<a href="${esc(href)}" class="back">${icon('back', 17)} ${esc(label)}</a>`;
+}
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+// Rough length of a day, for "~45 min": lifting time + rest, or the plan.
+function estimateMinutes(d) {
+  let secs = 0;
+  for (const ex of d.exercises) {
+    if (ex.type === 'strength') secs += ex.sets.length * (40 + (ex.restSeconds || 60));
+    else if (ex.type === 'stretch') secs += ex.sets.reduce((t, x) => t + (x.holdSeconds || 30) + 10, 0);
+    else if (ex.cardioType === 'hiit') secs += ex.rounds * (ex.workSeconds + ex.restSeconds);
+    else secs += (ex.durationMinutes || 0) * 60;
+  }
+  return Math.max(secs ? 5 : 0, Math.round(secs / 300) * 5);
+}
+
+const FOCUS_LABEL = { strength: 'Strength', hiit: 'Conditioning', endurance: 'Cardio', stretch: 'Mobility' };
+// The kind of work a list of exercises mostly is.
+function focusOf(exercises) {
+  const n = {};
+  for (const ex of exercises) n[kindOf(ex)] = (n[kindOf(ex)] || 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || 'strength';
+}
+// Pick the photo that suits a day (or routine) from its name and exercises.
+function photoFor(name, exercises) {
+  const focus = focusOf(exercises);
+  if (focus === 'endurance') return 'cardio';
+  if (focus !== 'strength') return 'core';
+  const lower = /leg|lower|squat|deadlift|lunge|glute|calf|hamstring|quad|hip/i;
+  if (lower.test(name)) return 'lower';
+  if (/upper|push|pull|chest|back|arm|shoulder|press/i.test(name)) return 'upper';
+  const hits = exercises.filter((ex) => lower.test(ex.name)).length;
+  return hits * 2 >= exercises.length && hits ? 'lower' : 'upper';
+}
+
+function dayMeta(d) {
+  const m = estimateMinutes(d);
+  return `${m ? `~${m} min · ` : ''}${plural(d.exercises.length, 'exercise')}`;
+}
+function linkCard({ href, photo, tag, title, meta, extra = '', cls = '' }) {
+  return `<a class="link-card ${cls}" href="${href}">
+    <img src="images/${photo}.webp" alt="" width="74" height="74">
+    <div class="link-body"><div class="tagline">${tag}</div><h3>${esc(title)}</h3><p class="muted">${meta}</p>${extra}</div>
+    <span class="go">${icon('diagonal', 16)}</span>
+  </a>`;
+}
+function dayCard(r, d) {
+  return linkCard({
+    href: `#/routine/${r.id}/day/${d.id}`,
+    photo: photoFor(d.name, d.exercises),
+    tag: `${FOCUS_LABEL[focusOf(d.exercises)]}${d.weekday ? ' · ' + d.weekday.slice(0, 3) : ''}`,
+    title: d.name,
+    meta: dayMeta(d),
+  });
+}
+
+// The workout the Today tab and "Today's plan" card are about.
+function todaysPlan() {
+  const r = routineById(S.activeRoutineId);
+  const d = r && nextDayFor(r);
+  if (!d) return { r, d: null };
+  const scheduled = d.weekday === todayWeekday();
+  const done = S.sessions.some((s) => s.finishedAt && s.date === todayISO() && s.dayId === d.id);
+  const label = done ? 'Done today' : scheduled || (!d.weekday && !trainedOn(todayISO())) ? 'Today’s workout' : d.weekday ? `Up next · ${d.weekday}` : 'Up next';
+  return { r, d, done, scheduled, label };
+}
+
+// ------------------------------------------------------ streak + week
+
+function finishedSessions() {
+  return S.sessions.filter((s) => s.finishedAt && s.id !== S.activeId);
+}
+function trainedOn(date) {
+  return finishedSessions().some((s) => s.date === date);
+}
+// Weekdays (Mon = 0) a routine trains on; null when its days aren't tied to any.
+function scheduleOf(r) {
+  const days = (r ? r.days : []).filter((d) => d.weekday).map((d) => WEEKDAYS.indexOf(d.weekday));
+  return days.length ? new Set(days) : null;
+}
+function currentStreak() {
+  const act = routineById(S.activeRoutineId);
+  return countStreak(finishedSessions(), todayISO(), (date, prev) => {
+    // Since the active routine began, judge by its schedule; before that, by
+    // the routine being followed. With no weekdays set, every day counts.
+    const followed = act && act.cycleStart && date >= act.cycleStart ? act : routineById(prev.routineId) || act;
+    const sched = scheduleOf(followed);
+    return sched ? sched.has(weekdayIndex(date)) : true;
+  });
+}
+function weeklyGoal() {
+  if (S.settings.goal >= 1) return S.settings.goal;
+  const r = routineById(S.activeRoutineId);
+  return r && r.days.length ? Math.min(7, scheduleOf(r)?.size || r.days.length) : 4;
+}
+
+function weekCard(onToday) {
+  const today = todayISO();
+  const monday = weekStart(today);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const list = finishedSessions().filter((s) => s.date >= days[0] && s.date <= days[6]);
+  const goal = weeklyGoal();
+  const left = goal - list.length;
+  const chosen = days.includes(S.weekDay) ? S.weekDay : today;
+  const picked = list.filter((s) => s.date === chosen);
+  return `<div class="card week">
+    <div class="week-goal">
+      <div class="ring">
+        <svg width="66" height="66" viewBox="0 0 66 66" aria-hidden="true">
+          <circle cx="33" cy="33" r="28" fill="none" stroke="var(--line)" stroke-width="5"/>
+          ${list.length ? `<circle cx="33" cy="33" r="28" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.min(100, (list.length / goal) * 100)} 100"/>` : ''}
+        </svg>
+        <span><b>${list.length}</b><small>/${goal}</small></span>
+      </div>
+      <div><b>Weekly goal</b><p class="muted">${left <= 0 ? 'Goal complete. Nice work!' : `${plural(left, 'workout')} to go this week`}</p></div>
+    </div>
+    <div class="week-days">
+      ${days.map((d) => {
+        const done = list.some((s) => s.date === d);
+        return `<button data-act="week-day" data-d="${d}" aria-pressed="${d === chosen}" aria-label="${fmtDate(d, { weekday: 'long', month: 'short', day: 'numeric' })}${done ? ', workout completed' : ''}">
+          <span>${fmtDate(d, { weekday: 'short' }).slice(0, 2)}</span><span class="num ${done ? 'done' : ''}">${done ? icon('check', 13) : +d.slice(8)}</span></button>`;
+      }).join('')}
+    </div>
+    <p class="week-note muted">${fmtDate(chosen, { weekday: 'long', month: 'short', day: 'numeric' })}: ${picked.length ? picked.map((s) => `<a href="#/session/${s.id}">${esc(s.dayName)}</a>`).join(', ') : 'No workouts logged'}</p>
+    ${onToday ? `<a class="week-more" href="#/progress">View progress ${icon('arrow', 16)}</a>` : ''}
+  </div>`;
 }
 
 // ------------------------------------------------------------- home
@@ -340,48 +497,130 @@ function limitTag(r) {
 function limitStatus(r) {
   const p = routineProgress(r);
   const since = r.cycleStart ? fmtDate(r.cycleStart, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-  if (!p.started) return `Not active. Tap <b>Start routine</b> to make it your current program and begin week 1 today.${p.limit ? '' : ' No week limit.'}`;
+  if (!p.started) return `Set this as your active routine to see its workouts on the Today tab. Week 1 starts today.${p.limit ? '' : ' No week limit.'}`;
   if (p.over) return `<b class="over-text">Past the ${p.limit}-week limit</b> — week ${p.week} since ${since}. You can keep using it, or restart the week count.`;
   if (p.limit) return `Week ${p.week} of ${p.limit} — started ${since}.`;
   return `Week ${p.week} — started ${since}. No week limit.`;
 }
 
-function weekdayTag(d) {
-  return d.weekday ? `<span class="wd">${d.weekday.slice(0, 3)}</span>` : '';
+function heroCard({ pill, title, meta, button }) {
+  const longest = Math.max(...title.split(/\s+/).map((w) => w.length));
+  const size = title.length <= 18 && longest <= 10 ? '' : title.length <= 32 && longest <= 13 ? 'mid' : 'long';
+  return `<section class="hero">
+    <img src="images/hero.webp" alt="">
+    <div class="hero-body">
+      <p class="pill"><i></i>${esc(pill)}</p>
+      <h2 class="${size}">${esc(title)}</h2>
+      ${meta}
+      ${button}
+    </div>
+  </section>`;
+}
+function heroMeta(d) {
+  const m = estimateMinutes(d);
+  return `<div class="hero-meta">
+    ${m ? `<span>${icon('clock', 16)}~${m} min</span>` : ''}
+    <span>${icon('layers', 16)}${plural(d.exercises.length, 'exercise')}</span>
+    <span>${icon('chart', 16)}${FOCUS_LABEL[focusOf(d.exercises)]}</span>
+  </div>`;
 }
 
-function viewHome() {
+function viewToday() {
   const a = active();
+  const { r, d, done, scheduled, label } = todaysPlan();
+  let lede;
+  let hero;
+  if (a) {
+    lede = 'Pick up where you left off.';
+    hero = heroCard({
+      pill: 'In progress',
+      title: a.dayName || 'Workout',
+      meta: `<div class="hero-meta"><span>${icon('layers', 16)}${a.entries.filter(entryDone).length} of ${plural(a.entries.length, 'exercise')} done</span></div>`,
+      button: `<a class="btn" href="#/workout">${icon('play', 16)} Resume Workout ${icon('arrow', 17)}</a>`,
+    });
+  } else if (d) {
+    lede = done ? 'Today’s workout is done. Nice work.' : !scheduled && d.weekday ? 'Rest day. Here’s what’s next.' : 'Your next workout is ready.';
+    hero = heroCard({
+      pill: label,
+      title: d.name,
+      meta: heroMeta(d),
+      button: `<button class="btn" data-act="start" data-r="${r.id}" data-d="${d.id}">${icon('play', 16)} ${done ? 'Start Again' : 'Start Workout'} ${icon('arrow', 17)}</button>`,
+    });
+  } else {
+    lede = r ? 'Your active routine has no days yet.' : S.routines.length ? 'Choose the routine you want to follow.' : 'Add your first routine to begin.';
+    hero = heroCard({
+      pill: r ? r.name : 'No active routine',
+      title: r ? 'Add a day' : S.routines.length ? 'Pick your routine' : 'Get started',
+      meta: `<p class="hero-text">${r ? 'Add a workout day to this routine and it will show up here.' : 'Set a routine as active and its workouts will show up here.'}</p>`,
+      button: `<a class="btn" href="${r ? '#/routine/' + r.id : '#/workouts'}">${r ? 'Open Routine' : 'Go to Workouts'} ${icon('arrow', 17)}</a>`,
+    });
+  }
+  const others = r ? r.days.filter((x) => x !== d || a) : [];
   return `
-    <header class="top"><h1>OpenFit</h1></header>
-    ${a ? `<a class="card banner" href="#/workout"><b>Workout in progress</b><span>${esc(a.routineName || 'Workout')} — ${esc(a.dayName || '')}</span><span class="chev">Resume ›</span></a>` : ''}
-    <div class="section-head"><h2>Routines</h2></div>
-    ${S.routines.length === 0 ? `
-      <div class="card empty">
-        <p>No routines yet. Create one, import a JSON routine, or load the sample to look around.</p>
+    <header class="page-head today">
+      <p class="eyebrow">${icon('calendar', 16)}${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+      <h1>Let’s get to work<span class="dot">.</span></h1>
+      <p class="lede">${lede}</p>
+    </header>
+    ${hero}
+    <div class="section-head"><h2>Explore workouts</h2><a class="text-link" href="#/workouts">View all ${icon('arrow', 16)}</a></div>
+    ${others.length ? others.map((x) => dayCard(r, x)).join('')
+      : S.routines.length ? S.routines.filter((x) => x !== r).slice(0, 4).map(routineCard).join('') || '<p class="muted">No other workouts in this routine.</p>'
+      : '<p class="muted">Your workouts will show up here.</p>'}
+    <div class="section-head"><h2>This week</h2></div>
+    ${weekCard(true)}
+  `;
+}
+
+// -------------------------------------------------------- workouts tab
+
+function routineCard(r) {
+  const on = isActiveRoutine(r);
+  const all = r.days.flatMap((d) => d.exercises);
+  return linkCard({
+    href: `#/routine/${r.id}`,
+    photo: photoFor(r.name, all),
+    tag: on ? 'Active routine' : FOCUS_LABEL[focusOf(all)],
+    title: r.name,
+    meta: `${plural(r.days.length, 'day')} · ${plural(all.length, 'exercise')}`,
+    extra: limitTag(r),
+    cls: on ? 'active-routine' : '',
+  });
+}
+
+function planCard() {
+  const a = active();
+  const { r, d, label, done } = todaysPlan();
+  if (!a && !d) return '';
+  const n = a ? a.entries.filter(entryDone).length : 0;
+  return `<section class="card accent-card">
+    <div class="plan-top">
+      <div><p class="eyebrow">${a ? 'In progress' : esc(label)}</p>
+        <h2>${esc(a ? a.dayName : d.name)}</h2>
+        <p class="muted">${a ? `${n} of ${plural(a.entries.length, 'exercise')} complete` : `${esc(r.name)} · ${dayMeta(d)}`}</p></div>
+      <span class="tile">${icon('dumbbell')}</span>
+    </div>
+    ${a ? `<progress aria-label="Exercises completed" value="${n}" max="${a.entries.length || 1}"></progress>
+      <a class="btn wide" href="#/workout">${icon('play', 16)} Resume Workout</a>`
+      : `<button class="btn wide" data-act="start" data-r="${r.id}" data-d="${d.id}">${icon('play', 16)} ${done ? 'Start Again' : 'Start Workout'}</button>`}
+  </section>`;
+}
+
+function viewWorkouts() {
+  const list = [...S.routines].sort((a, b) => (isActiveRoutine(b) - isActiveRoutine(a)) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return `
+    ${pageHead('Training library', 'Workouts')}
+    ${planCard()}
+    <div class="section-head"><h2>Routines</h2><button class="text-link" data-act="new-routine">+ New routine</button></div>
+    ${list.length ? list.map(routineCard).join('') : `
+      <div class="card">
+        <p class="muted">No routines yet. Create one, import a JSON routine, or load the sample to look around.</p>
         <div class="row"><button class="btn" data-act="new-routine">New routine</button><button class="btn ghost" data-act="load-sample">Load sample</button></div>
-        <div class="row"><a class="btn ghost" href="#/settings">Import JSON / AI prompt</a></div>
-      </div>` : ''}
-    ${[...S.routines].sort((a, b) => (isActiveRoutine(b) - isActiveRoutine(a)) || (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((r) => {
-      const next = nextDayFor(r);
-      const isToday = next && next.weekday === todayWeekday();
-      const on = isActiveRoutine(r);
-      return `
-      <div class="card ${on ? 'active-routine' : ''}">
-        ${on ? '<div class="active-label">Current routine</div>' : ''}
-        <a class="card-link" href="#/routine/${r.id}">
-          <div class="card-title">${esc(r.name)} ${limitTag(r)} <span class="chev">›</span></div>
-          ${r.description ? `<div class="muted">${esc(r.description)}</div>` : ''}
-          <div class="day-chips">${r.days.map((d) => `<span class="day-chip">${weekdayTag(d)}${esc(d.name)}</span>`).join('')}</div>
-          <div class="muted small">Last modified ${fmtEdited(r.updatedAt)}</div>
-        </a>
-        ${on
-          ? next ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${next.id}">${isToday ? 'Today: ' : 'Start '}${esc(next.name)}</button></div>` : ''
-          : `<div class="row"><button class="btn ghost" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button></div>`}
-      </div>`;
-    }).join('')}
-    ${S.routines.length ? `<div class="row"><button class="btn ghost" data-act="new-routine">+ New routine</button><a class="btn ghost" href="#/settings">Import</a></div>` : ''}
-    ${!a ? `<div class="row"><button class="btn ghost" data-act="start-empty">Start empty workout</button></div>` : ''}
+      </div>`}
+    <div class="row wrap">
+      <a class="btn ghost" href="#/settings">Import routine</a>
+      ${active() ? '' : '<button class="btn ghost" data-act="start-empty">Start empty workout</button>'}
+    </div>
   `;
 }
 
@@ -390,62 +629,65 @@ function viewHome() {
 function viewRoutine(id) {
   const r = routineById(id);
   if (!r) return notFound();
+  const on = isActiveRoutine(r);
   scopes.routine = {
     obj: r,
     save: () => {
       saveRoutine(r);
-      const el = document.getElementById('limit-status');
-      if (el) el.innerHTML = limitStatus(r);
+      document.getElementById('limit-status').innerHTML = limitStatus(r);
+      document.getElementById('page-title').textContent = r.name;
     },
   };
   return `
-    <header class="top"><a href="#/" class="back">‹ Home</a><span class="muted small">Modified ${fmtEdited(r.updatedAt)}</span></header>
-    <div class="card">
+    ${backLink('#/workouts', 'Workouts')}
+    ${pageHead(on ? 'Active routine' : 'Routine', r.name, esc(r.description))}
+    <section class="card ${on ? 'accent-card' : ''}">
+      <p class="status" id="limit-status">${limitStatus(r)}</p>
+      ${on
+        ? `<div class="row wrap"><button class="btn small ghost" data-act="routine-reset" data-r="${r.id}">Restart week count</button>
+           <button class="btn small ghost danger-text" data-act="routine-end" data-r="${r.id}">Stop following</button></div>`
+        : `<button class="btn wide" data-act="routine-activate" data-r="${r.id}">${icon('check', 17)} Set as Active Routine</button>`}
+    </section>
+    <div class="section-head"><h2>Workout days</h2><button class="text-link" data-act="add-day" data-r="${r.id}">+ Add day</button></div>
+    ${r.days.length === 0 ? '<p class="muted">No days yet.</p>' : ''}
+    ${r.days.map((d, i) => `
+      <div class="card">
+        <a class="card-link" href="#/routine/${r.id}/day/${d.id}">
+          <div class="tagline">${d.weekday ? esc(d.weekday) : `Day ${i + 1}`}</div>
+          <div class="card-title big">${esc(d.name)} <span class="chev">${icon('diagonal', 16)}</span></div>
+          <p class="muted">${dayMeta(d)}</p>
+          <ul class="ex-list">${d.exercises.map((ex) => `<li><b>${esc(ex.name)}</b><span class="muted">${esc(exerciseSummary(ex, r.unit))}</span></li>`).join('') || '<li class="muted">No exercises yet. Tap to add some.</li>'}</ul>
+        </a>
+        <div class="row">
+          <button class="btn small" data-act="start" data-r="${r.id}" data-d="${d.id}">${icon('play', 14)} Start</button>
+          <span class="grow"></span>
+          <button class="icon" aria-label="Move up" data-act="day-up" data-r="${r.id}" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon" aria-label="Move down" data-act="day-down" data-r="${r.id}" data-i="${i}" ${i === r.days.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="btn small ghost" data-act="day-dup" data-r="${r.id}" data-i="${i}">Copy</button>
+          <button class="btn small ghost danger-text" data-act="day-del" data-r="${r.id}" data-i="${i}">Delete</button>
+        </div>
+      </div>`).join('')}
+    <details class="card group" ${r.name === 'New routine' ? 'open' : ''}>
+      <summary><div class="card-title big">Edit routine</div><div class="muted">Name, week limit, unit, export</div></summary>
       <label>Name<input data-bind="routine:name" value="${esc(r.name)}"></label>
       <label>Description<textarea data-bind="routine:description" rows="2">${esc(r.description)}</textarea></label>
+      <label>Week limit (blank = no limit)
+        <input data-bind="routine:durationWeeks" data-num inputmode="numeric" placeholder="∞" value="${weekLimit(r) ?? ''}">
+      </label>
       <label>Weight unit
         <select data-bind="routine:unit">
           <option value="lb" ${r.unit === 'lb' ? 'selected' : ''}>lb</option>
           <option value="kg" ${r.unit === 'kg' ? 'selected' : ''}>kg</option>
         </select>
       </label>
-    </div>
-    <div class="section-head"><h2>Program length</h2>${limitTag(r)}</div>
-    <div class="card">
-      <label>Week limit (blank = no limit)
-        <input data-bind="routine:durationWeeks" data-num inputmode="numeric" placeholder="∞" value="${weekLimit(r) ?? ''}">
-      </label>
-      <p class="hint" id="limit-status">${limitStatus(r)}</p>
       <div class="row wrap">
-        ${isActiveRoutine(r)
-          ? `<button class="btn small ghost" data-act="routine-reset" data-r="${r.id}">↺ Restart week count</button>
-             <button class="btn small ghost danger-text" data-act="routine-end" data-r="${r.id}">End routine</button>`
-          : `<button class="btn small" data-act="routine-activate" data-r="${r.id}">▶ Start routine</button>`}
+        <button class="btn small ghost" data-act="routine-export" data-r="${r.id}">Export JSON</button>
+        <button class="btn small ghost" data-act="routine-copy" data-r="${r.id}">Copy JSON</button>
+        <button class="btn small ghost" data-act="routine-dup" data-r="${r.id}">Duplicate</button>
+        <button class="btn small ghost danger-text" data-act="routine-del" data-r="${r.id}">Delete routine</button>
       </div>
-    </div>
-    <div class="section-head"><h2>Days</h2><button class="btn small" data-act="add-day" data-r="${r.id}">+ Day</button></div>
-    ${r.days.length === 0 ? '<p class="muted">No days yet.</p>' : ''}
-    ${r.days.map((d, i) => `
-      <div class="card">
-        <a class="card-link" href="#/routine/${r.id}/day/${d.id}">
-          <div class="card-title">${weekdayTag(d)}${esc(d.name)} <span class="chev">›</span></div>
-          ${d.exercises.map((ex) => `<div class="line">${typeBadge(ex)} <b>${esc(ex.name)}</b> <span class="muted">${esc(exerciseSummary(ex, r.unit))}</span></div>`).join('') || '<div class="muted">No exercises</div>'}
-        </a>
-        <div class="row">
-          <button class="btn small" data-act="start" data-r="${r.id}" data-d="${d.id}">Start</button>
-          <button class="btn small ghost" data-act="day-up" data-r="${r.id}" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
-          <button class="btn small ghost" data-act="day-down" data-r="${r.id}" data-i="${i}" ${i === r.days.length - 1 ? 'disabled' : ''}>↓</button>
-          <button class="btn small ghost" data-act="day-dup" data-r="${r.id}" data-i="${i}">Duplicate</button>
-          <button class="btn small ghost danger-text" data-act="day-del" data-r="${r.id}" data-i="${i}">Delete</button>
-        </div>
-      </div>`).join('')}
-    <div class="section-head"><h2>Routine</h2></div>
-    <div class="row wrap">
-      <button class="btn ghost" data-act="routine-export" data-r="${r.id}">Export JSON</button>
-      <button class="btn ghost" data-act="routine-copy" data-r="${r.id}">Copy JSON</button>
-      <button class="btn ghost" data-act="routine-dup" data-r="${r.id}">Duplicate</button>
-      <button class="btn ghost danger-text" data-act="routine-del" data-r="${r.id}">Delete routine</button>
-    </div>
+      <p class="hint">Last modified ${fmtEdited(r.updatedAt)}</p>
+    </details>
   `;
 }
 
@@ -455,9 +697,12 @@ function viewDay(rid, did) {
   const r = routineById(rid);
   const d = r && r.days.find((x) => x.id === did);
   if (!d) return notFound();
-  scopes.day = { obj: d, save: () => saveRoutine(r) };
+  scopes.day = { obj: d, save: () => { saveRoutine(r); document.getElementById('page-title').textContent = d.name; } };
   return `
-    <header class="top"><a href="#/routine/${r.id}" class="back">‹ ${esc(r.name)}</a></header>
+    ${backLink('#/routine/' + r.id, r.name)}
+    ${pageHead(d.weekday || 'Workout day', d.name, dayMeta(d))}
+    <button class="btn wide" data-act="start" data-r="${r.id}" data-d="${d.id}">${icon('play', 16)} Start Workout</button>
+    <div class="section-head"><h2>Day details</h2></div>
     <div class="card">
       <label>Day name<input data-bind="day:name" value="${esc(d.name)}"></label>
       <label>Day of the week
@@ -491,7 +736,6 @@ function viewDay(rid, did) {
           <button class="btn small ghost danger-text" data-act="ex-del" data-r="${r.id}" data-d="${d.id}" data-i="${i}">Delete</button>
         </div>
       </div>`).join('')}
-    <div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${d.id}">Start this day</button></div>
   `;
 }
 
@@ -741,26 +985,24 @@ function viewWorkout(id) {
   const s = id ? sessionById(id) : null;
   if (!s) {
     return `
-      <header class="top"><h1>Workout</h1></header>
-      <div class="card empty"><p>No workout in progress.</p>
-      ${S.routines.map((r) => { const n = nextDayFor(r); return n ? `<div class="row"><button class="btn" data-act="start" data-r="${r.id}" data-d="${n.id}">${esc(r.name)} — ${esc(n.name)}</button></div>` : ''; }).join('')}
-      <div class="row"><button class="btn ghost" data-act="start-empty">Start empty workout</button></div></div>`;
+      ${backLink('#/', 'Today')}
+      ${pageHead('Workout log', 'Workout', 'No workout in progress.')}
+      ${planCard()}
+      <div class="row"><a class="btn ghost" href="#/workouts">Browse workouts</a><button class="btn ghost" data-act="start-empty">Start empty workout</button></div>`;
   }
   const isLive = s.id === S.activeId;
   scopes.session = { obj: s, save: () => saveSession(s) };
   const u = unitOf(s);
   const doneCount = s.entries.filter(entryDone).length;
   return `
-    <header class="top ${isLive ? 'workout-live' : ''}">
-      ${isLive ? '<h1>Workout</h1>' : `<a href="#/history" class="back">‹ History</a>`}
+    <div class="log-bar ${isLive ? 'workout-live' : ''}">
+      ${isLive ? backLink('#/', 'Today') : backLink('#/progress', 'Progress')}
       ${isLive && s.startedAt ? `<span class="workout-elapsed" id="workout-elapsed" data-started="${esc(s.startedAt)}">${fmtElapsed((Date.now() - new Date(s.startedAt).getTime()) / 1000)}</span>` : ''}
-    </header>
-    <div class="card">
-      <div class="card-title">${esc(s.routineName)} — ${esc(s.dayName)}</div>
-      <div class="row tight">
-        <label class="inline">Date <input type="date" data-bind="session:date" value="${esc(s.date)}"></label>
-        <span class="muted">${doneCount}/${s.entries.length} done</span>
-      </div>
+    </div>
+    ${pageHead(isLive ? 'In progress' : 'Completed workout', s.dayName || 'Workout', esc(s.routineName))}
+    <div class="card log-meta">
+      <label class="inline">Date <input type="date" data-bind="session:date" value="${esc(s.date)}"></label>
+      <span class="muted" id="done-count">${doneCount}/${s.entries.length} done</span>
     </div>
     ${s.entries.map((e, i) => entryCard(s, e, i, u)).join('')}
     <div class="row"><button class="btn ghost" data-act="w-add" data-s="${s.id}">+ Add exercise</button></div>
@@ -850,7 +1092,7 @@ function entryCard(s, e, i, u) {
           <button class="btn small ghost" data-act="w-set-add" data-i="${i}">+ Set</button>
           <button class="btn small ghost" data-act="w-set-del" data-i="${i}" ${e.sets.length === 0 ? 'disabled' : ''}>− Set</button>
           ${e.restSeconds ? `<button class="btn small ghost" data-act="rest" data-i="${i}">Rest ${fmtSeconds(e.restSeconds)}</button>` : ''}
-          ${canPlate ? `<button class="btn small ghost" data-act="plate-toggle" data-id="${e.id}">🏋️ Plates</button>` : ''}
+          ${canPlate ? `<button class="btn small ghost" data-act="plate-toggle" data-id="${e.id}">Plates</button>` : ''}
         </div>
         ${plateOpen ? renderPlateCalc(e.id, e, u) : ''}
       </div>`;
@@ -867,7 +1109,7 @@ function entryCard(s, e, i, u) {
             <tr class="${x.done ? 'done' : ''}">
               <td>${k + 1}</td>
               <td><input data-bind="${p}.sets.${k}.holdSeconds" data-num inputmode="numeric" value="${x.holdSeconds ?? ''}" placeholder="${sg.holdSeconds ?? '–'}"></td>
-              <td><button class="btn small ghost" data-act="hold-go" data-i="${i}" data-k="${k}">▶ Hold</button></td>
+              <td><button class="btn small ghost" data-act="hold-go" data-i="${i}" data-k="${k}">Hold</button></td>
               <td><input type="checkbox" class="check" data-act-change="set-done" data-i="${i}" data-k="${k}" data-bind="${p}.sets.${k}.done" ${x.done ? 'checked' : ''}></td>
             </tr>`;
           }).join('')}
@@ -884,7 +1126,7 @@ function entryCard(s, e, i, u) {
       <div class="card entry ${e.done ? 'done' : ''}">
         ${head}
         <div class="target">Target: <b>${t.rounds}</b> rounds · <b>${fmtSeconds(t.workSeconds)}</b> high / <b>${fmtSeconds(t.restSeconds)}</b> rest</div>
-        <div class="row"><button class="btn" data-act="hiit-go" data-i="${i}">▶ Start interval timer</button></div>
+        <div class="row"><button class="btn" data-act="hiit-go" data-i="${i}">${icon('play', 16)} Start interval timer</button></div>
         <div class="grid3">
           <label>Rounds done<input data-bind="${p}.roundsCompleted" data-num inputmode="numeric" value="${e.roundsCompleted ?? ''}" placeholder="${t.rounds}"></label>
           <label>Avg HR<input data-bind="${p}.avgHR" data-num inputmode="numeric" value="${e.avgHR ?? ''}" placeholder="bpm"></label>
@@ -897,7 +1139,7 @@ function entryCard(s, e, i, u) {
     <div class="card entry ${e.done ? 'done' : ''}">
       ${head}
       <div class="target">Target: <b>${fmtNum(t.durationMinutes)} min</b> · ${esc(hrZoneLabel(t.hrZone, S.settings.maxHR))}</div>
-      <div class="row"><button class="btn" data-act="end-go" data-i="${i}">▶ Start ${fmtNum(t.durationMinutes)}:00 timer</button></div>
+      <div class="row"><button class="btn" data-act="end-go" data-i="${i}">${icon('play', 16)} Start ${fmtNum(t.durationMinutes)}:00 timer</button></div>
       <div class="grid3">
         <label>Minutes<input data-bind="${p}.durationMinutes" data-num inputmode="decimal" value="${e.durationMinutes ?? ''}" placeholder="${fmtNum(t.durationMinutes)}"></label>
         <label>Avg HR<input data-bind="${p}.avgHR" data-num inputmode="numeric" value="${e.avgHR ?? ''}" placeholder="bpm"></label>
@@ -940,7 +1182,7 @@ function sessionStats(s) {
 function sessionRow(s) {
   const st = sessionStats(s);
   const bits = [];
-  if (st.sets) bits.push(`${st.sets} sets`);
+  if (st.sets) bits.push(plural(st.sets, 'set'));
   if (st.volume) bits.push(`${Math.round(st.volume).toLocaleString()} ${unitOf(s)}`);
   if (st.cardioMin) bits.push(`${st.cardioMin} min cardio`);
   if (st.stretchMin) bits.push(`${fmtNum(st.stretchMin)} min stretching`);
@@ -952,18 +1194,25 @@ function sessionRow(s) {
     </a>`;
 }
 
-function historyTabs(tab) {
-  return `<div class="seg seg-links">
-    <a href="#/history" class="${tab === 'routines' ? 'on' : ''}">Routines</a>
-    <a href="#/history/exercises" class="${tab === 'exercises' ? 'on' : ''}">Exercises</a>
-  </div>`;
-}
-
-function viewHistory(tab = 'routines') {
-  const list = S.sessions.filter((s) => s.id !== S.activeId);
-  const head = `<header class="top"><h1>History</h1></header>${historyTabs(tab)}`;
-  if (!list.length) return `${head}<div class="card empty"><p>No finished workouts yet.</p></div>`;
-  return head + (tab === 'exercises' ? historyExercises(list) : historyRoutines(list));
+function viewProgress(tab) {
+  const list = finishedSessions();
+  const n = currentStreak();
+  return `
+    ${pageHead('Training log', 'Your progress', 'Track your streak, weekly goal, and workout history.')}
+    <section class="card accent-card streak">
+      <span class="tile">${icon('flame', 25)}</span>
+      <p class="eyebrow">Current streak</p>
+      <p class="streak-n"><strong>${n}</strong> workout day${n === 1 ? '' : 's'}</p>
+      <p class="muted">${n ? 'Workout days in a row. Rest days don’t break it.' : 'Complete a workout to start your streak.'}</p>
+    </section>
+    ${weekCard(false)}
+    <div class="section-head"><h2>Workout history</h2></div>
+    ${list.length ? `<div class="seg seg-links">
+      <a href="#/progress" class="${tab === 'routines' ? 'on' : ''}">Workouts</a>
+      <a href="#/history/exercises" class="${tab === 'exercises' ? 'on' : ''}">Exercises</a>
+    </div>${tab === 'exercises' ? historyExercises(list) : historyRoutines(list)}`
+      : `<div class="card"><p class="muted">No workouts logged yet. Finish a workout to see it here.</p><a class="text-link" href="#/workouts">Browse workouts ${icon('arrow', 16)}</a></div>`}
+  `;
 }
 
 // Past workouts grouped by routine, then by week of that routine.
@@ -1130,9 +1379,10 @@ function viewProgressExercise(name) {
       ${rows.slice().reverse().map(({ s, e }) => `<tr><td><a href="#/session/${s.id}">${day(s)}</a></td><td>${e.durationMinutes ?? '–'}</td><td>Z${e.target.hrZone}</td><td>${e.avgHR ?? '–'}</td><td>${esc(e.distance ?? '–')}</td></tr>`).join('')}</table>`;
   }
   return `
-    <header class="top"><a href="#/history/exercises" class="back">‹ Exercises</a></header>
+    ${backLink('#/history/exercises', 'Exercises')}
+    ${pageHead('Exercise', name)}
     <div class="card">
-      <div class="card-title">${typeBadge(first)} ${esc(name)}</div>
+      <div class="card-title">${typeBadge(first)}</div>
       <div class="muted">${esc(equipmentName(first.equipment))} · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${ser.metric} ${trend(ser.values)}</div>
       ${sparkline(ser.values)}
       ${table}
@@ -1144,10 +1394,10 @@ function viewProgressExercise(name) {
 function viewSettings() {
   scopes.settings = { obj: S.settings, save: saveSettings };
   return `
-    <header class="top"><h1>Settings & Data</h1></header>
+    ${backLink(S.settingsBack, 'Back')}
+    ${pageHead('OpenFit', 'Settings & data', 'Manage routines, preferences, and backups.')}
 
-    <div class="section-head"><h2>Import a routine</h2></div>
-    <div class="card">
+    <div class="card"><h2 class="card-h">Import a routine</h2>
       <textarea id="import-text" rows="6" placeholder='{"format":"openfit-routine","version":1,"routines":[...]}'></textarea>
       <div class="row wrap">
         <button class="btn" data-act="import-paste">Import pasted JSON</button>
@@ -1156,16 +1406,14 @@ function viewSettings() {
       ${S.importErrors.length ? `<div class="errors"><b>Couldn't import:</b><ul>${S.importErrors.slice(0, 30).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : ''}
     </div>
 
-    <div class="section-head"><h2>Make a routine with AI</h2></div>
-    <div class="card">
+    <div class="card"><h2 class="card-h">Make a routine with AI</h2>
       <div class="row wrap">
-        <button class="btn" data-act="copy-prompt">📋 Copy AI prompt</button>
+        <button class="btn" data-act="copy-prompt">Copy AI prompt</button>
         <button class="btn ghost" data-act="copy-example">Copy example JSON</button>
       </div>
     </div>
 
-    <div class="section-head"><h2>Preferences</h2></div>
-    <div class="card">
+    <div class="card"><h2 class="card-h">Preferences</h2>
       <label>Default weight unit for new routines
         <select data-bind="settings:unit">
           <option value="lb" ${S.settings.unit === 'lb' ? 'selected' : ''}>lb</option>
@@ -1175,20 +1423,24 @@ function viewSettings() {
       <label>Max heart rate (optional, shows bpm for HR zones)
         <input data-bind="settings:maxHR" data-num inputmode="numeric" value="${S.settings.maxHR ?? ''}" placeholder="e.g. 190">
       </label>
+      <label>Weekly workout goal
+        <select data-bind="settings:goal" data-num>
+          <option value="">Match my active routine</option>
+          ${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${S.settings.goal === n ? 'selected' : ''}>${plural(n, 'workout')}</option>`).join('')}
+        </select>
+      </label>
     </div>
 
-    <div class="section-head"><h2>Backup</h2></div>
-    <div class="card">
+    <div class="card"><h2 class="card-h">Backup</h2>
       <div class="row wrap">
         <button class="btn" data-act="backup">Export full backup</button>
         <label class="btn ghost file-btn">Restore backup…<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
         <button class="btn ghost" data-act="export-routines" ${S.routines.length ? '' : 'disabled'}>Export all routines</button>
       </div>
-      <p class="hint" id="storage-info">${S.routines.length} routines · ${S.sessions.length} workouts logged</p>
+      <p class="hint" id="storage-info">${plural(S.routines.length, 'routine')} · ${plural(finishedSessions().length, 'workout')} logged</p>
     </div>
 
-    <div class="section-head"><h2>Danger zone</h2></div>
-    <div class="card"><button class="btn ghost danger-text" data-act="wipe">Erase all data</button></div>
+    <div class="card"><h2 class="card-h">Danger zone</h2><button class="btn ghost danger-text" data-act="wipe">Erase all data</button></div>
     <p class="hint center">OpenFit · data stays on your device</p>
   `;
 }
@@ -1207,7 +1459,7 @@ async function importRoutinesFromText(text) {
   }
   S.importErrors = [];
   toast(`Imported ${routines.length} routine${routines.length === 1 ? '' : 's'}`);
-  go(routines.length === 1 ? 'routine/' + routines[0].id : '');
+  go(routines.length === 1 ? 'routine/' + routines[0].id : 'workouts');
 }
 
 async function restoreBackup(text) {
@@ -1244,6 +1496,10 @@ const actions = {
     await importRoutinesFromText(JSON.stringify(EXAMPLE));
   },
   start: (b) => startWorkout(b.dataset.r, b.dataset.d),
+  'week-day'(b) {
+    S.weekDay = b.dataset.d;
+    render();
+  },
   'start-empty': () => startWorkout(null, null),
 
   // days
@@ -1296,9 +1552,8 @@ const actions = {
     await db.put('routines', clone(r)); // starting isn't an edit: "last modified" stays
     S.activeRoutineId = r.id;
     await db.setMeta('activeRoutineId', r.id);
-    toast(`Started "${r.name}" — week 1`);
-    go('');
-    render();
+    toast(`"${r.name}" is now your active routine`);
+    showRoute();
   },
   async 'routine-reset'(b) {
     const r = routineById(b.dataset.r);
@@ -1311,7 +1566,7 @@ const actions = {
     const r = routineById(b.dataset.r);
     S.activeRoutineId = null;
     await db.setMeta('activeRoutineId', null);
-    toast(`Ended "${r.name}" as current routine`);
+    toast(`Stopped following "${r.name}"`);
     render();
   },
   async 'routine-del'(b) {
@@ -1323,7 +1578,7 @@ const actions = {
       await db.setMeta('activeRoutineId', null);
     }
     toast(`Deleted "${r.name}"`);
-    go('');
+    go('workouts');
   },
 
   // exercises in a day
@@ -1502,7 +1757,7 @@ const actions = {
     S.sessions = S.sessions.filter((x) => x.id !== b.dataset.s);
     await db.del('sessions', b.dataset.s);
     toast('Workout deleted');
-    go('history');
+    go('progress');
   },
 
   // settings
@@ -1561,7 +1816,7 @@ function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'routine';
 }
 function notFound() {
-  return `<header class="top"><a href="#/" class="back">‹ Home</a></header><div class="card empty"><p>Not found.</p></div>`;
+  return `${backLink('#/', 'Today')}<div class="card empty"><p>Not found.</p></div>`;
 }
 
 document.addEventListener('click', (e) => {
@@ -1600,6 +1855,7 @@ document.addEventListener('change', (e) => {
   saveSession(s);
   row.classList.toggle('done', c.checked);
   c.closest('.entry').classList.toggle('done', entryDone(entry));
+  document.getElementById('done-count').textContent = `${s.entries.filter(entryDone).length}/${s.entries.length} done`;
   if (c.checked && entry.restSeconds && s.id === S.activeId && !entry.sets.every((x) => x.done)) {
     startTimer({ title: entry.name, phases: [{ name: 'Rest', secs: entry.restSeconds, kind: 'rest' }], mini: true });
   }

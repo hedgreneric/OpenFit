@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>OpenFit</title>
   <meta name="description" content="OpenFit — a private, offline workout tracker. Your data stays on your device.">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#131820">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,13 +16,16 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <header class="appbar">
+    <a href="#/" class="brand" aria-label="OpenFit home"><span class="logo"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg></span><span class="wordmark">Open<span>Fit</span></span></a>
+    <a href="#/settings" class="gear" data-tab="settings" aria-label="Settings"><svg class="ico" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.7 2 .9 2.5-1.3 2 3.5-2 1.9v2.6l2 1.9-2 3.5-2.5-1.3-2 .9-.7 2.7h-4l-.7-2.7-2-.9-2.5 1.3-2-3.5 2-1.9v-2.6l-2-1.9 2-3.5 2.5 1.3 2-.9z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg></a>
+  </header>
   <main id="main"></main>
 
-  <nav class="tabbar">
-    <a href="#/" data-tab="home"><span class="ti">🏠</span>Home</a>
-    <a href="#/workout" data-tab="workout"><span class="ti">⏱️</span>Workout</a>
-    <a href="#/history" data-tab="history"><span class="ti">📅</span>History</a>
-    <a href="#/settings" data-tab="settings"><span class="ti">⚙️</span>Settings</a>
+  <nav class="tabbar" aria-label="Main navigation">
+    <a href="#/" data-tab="today"><span class="ti"><svg class="ico" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 21v-7h6v7"/></svg></span>Today</a>
+    <a href="#/workouts" data-tab="workouts"><span class="ti"><svg class="ico" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11 M4 9l5-5 3 3-5 5z M12 17l5-5 3 3-5 5z M3 5l2-2 2 2-2 2z M17 19l2-2 2 2-2 2z"/></svg></span>Workouts</a>
+    <a href="#/progress" data-tab="progress"><span class="ti"><svg class="ico" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18 M8 16v-3 M13 16V9 M18 16V5"/></svg></span>Progress</a>
   </nav>
 
   <div id="sheet"></div>

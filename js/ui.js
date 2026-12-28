@@ -10,6 +10,27 @@ export function esc(v) {
     .replace(/'/g, '&#39;');
 }
 
+// Line icons (24×24 paths) from the design.
+const ICONS = {
+  bolt: 'M13 2 3 14h8l-1 8 10-12h-8l1-8Z',
+  home: 'm3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 21v-7h6v7',
+  dumbbell: 'm6.5 6.5 11 11 M4 9l5-5 3 3-5 5z M12 17l5-5 3 3-5 5z M3 5l2-2 2 2-2 2z M17 19l2-2 2 2-2 2z',
+  chart: 'M3 3v18h18 M8 16v-3 M13 16V9 M18 16V5',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z M12 6v6l4 2',
+  layers: 'm12 3 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+  arrow: 'M4 12h15m-6-6 6 6-6 6',
+  diagonal: 'M6 18 18 6 M8 6h10v10',
+  play: 'm8 5 12 7-12 7z',
+  calendar: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z M16 3v4 M8 3v4 M3 10h18',
+  check: 'm5 12 4 4L19 6',
+  flame: 'M12 22a7 7 0 0 0 7-7c0-4-2.5-6.5-4-8-.2 2-1 3-2 4 0-4-2-7-4-9 .3 3-1.1 5.5-2.8 8A8 8 0 0 0 5 15a7 7 0 0 0 7 7Z M12 22a3 3 0 0 0 3-3c0-2-2-4-3-5-1 1-3 3-3 5a3 3 0 0 0 3 3Z',
+  back: 'M20 12H5m6-6-6 6 6 6',
+};
+export function icon(name, size = 19) {
+  const fill = name === 'bolt' || name === 'play' ? 'currentColor' : 'none';
+  return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+}
+
 let toastTimer;
 export function toast(msg, ms = 2200) {
   const el = document.getElementById('toast');
